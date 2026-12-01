@@ -66,6 +66,11 @@ def run(replies, text=REPORT, repo=None, client=None, agent_kw=None, **cfg):
     return r, client
 
 
+def no_llm_env():
+    """os.environ without XAI_* / SKEPTIC_* / SLOPGATE_*, so no test can reach a real model."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("XAI_", "SKEPTIC_", "SLOPGATE_"))}
+
+
 def classes(r):
     return [s["observation"]["evidence"] for s in r["trace"] if s.get("step") == "plan" and "observation" in s]
 
@@ -322,26 +327,43 @@ class Association(unittest.TestCase):
         def fake(ws, tool, args):
             return {"resolve_tag": {"status": "NOT_FOUND", "version": "v9.9", "known_tags": []},
                     "symbol_in_file": {"status": "MISLOCATED", "location": "lib/b.c"}}[tool]
-        with mock.patch.object(ag, "run_tool", fake):
-            r, _ = run([claims_reply(sym, path, tag), call("resolve_tag", "C3", version="v9.9"),
+        # resolve_tag now runs first in code (E1, by agent-guard), so the planner script no longer asks for it.
+        with mock.patch.dict(os.environ, no_llm_env(), clear=True), mock.patch.object(ag, "run_tool", fake):
+            r, _ = run([claims_reply(sym, path, tag),
                         call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"), STOP,
                         verdict("HALLUCINATED", "The symbol is not in lib/b.c [E2].")], text=text)
-        self.assertEqual(classes(r), ["CONTRADICTION", "INCONCLUSIVE"])     # tag NOT_FOUND; pair check not at the claimed ref
+        self.assertEqual([x["tool"] for x in r["ledger"]], ["resolve_tag", "symbol_in_file"])
+        self.assertEqual(classes(r), ["INCONCLUSIVE", "INCONCLUSIVE"])      # tag NOT_FOUND; pair check not at the claimed ref
         self.assertNotEqual(r["verdict"], "HALLUCINATED")
         self.assertEqual(r["pair_states"][0]["state"], "stuck")
+        self.assertIn("claimed version unresolvable: missing-code evidence not authoritative",
+                      r["trace"][-1]["finalize_events"])
 
     def test_pair_check_before_tag_is_pending_then_worktree(self):
+        # Name kept from the old behaviour. Now: the planner asks for symbol_in_file first, but resolve_tag
+        # is still E1 (run by code before the planner) and the pair check runs after it at the resolved ref.
         text = self.WRONG_REPORT + "Version: v1.0\n"
         sym = claim("symbol", "chunk_decode", "load-bearing", self.WRONG)
         path = claim("path", "lib/b.c", "supporting", self.WRONG)
         tag = claim("tag", "v1.0", "supporting", "Version: v1.0")
-        r, _ = run([claims_reply(sym, path, tag),
-                    call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),   # tag not tried yet
-                    call("resolve_tag", "C3", version="v1.0"),                           # not a git checkout: UNKNOWN
-                    call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),   # same call, new context: allowed
-                    verdict("HALLUCINATED", "chunk_decode is not in lib/b.c [E3].")],
-                   text=text, repo=repo_with(extra=["b.c"]))
-        self.assertEqual(classes(r), ["INCONCLUSIVE", "INCONCLUSIVE", "CONTRADICTION"])
+        seen_args = []
+
+        def fake(ws, tool, args):
+            seen_args.append((tool, dict(args)))
+            if tool == "resolve_tag":
+                return {"status": "FOUND", "version": "v1.0", "tag": "v1.0", "known_tags": ["v1.0"]}
+            return {"status": "MISLOCATED", "ref_used": "abc123", "location": "lib/b.c",
+                    "loc": {"symbol": "chunk_decode", "claimed": "lib/b.c", "status": "MISLOCATED",
+                            "homes": ["lib/a.c"]}}
+        with mock.patch.dict(os.environ, no_llm_env(), clear=True), mock.patch.object(ag, "run_tool", fake):
+            r, _ = run([claims_reply(sym, path, tag),
+                        call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),   # planner's first ask
+                        verdict("HALLUCINATED", "chunk_decode is not in lib/b.c [E2].")],
+                       text=text, repo=repo_with(extra=["b.c"]))
+        self.assertEqual([(x["id"], x["tool"], x["by"]) for x in r["ledger"]],
+                         [("E1", "resolve_tag", "agent-guard"), ("E2", "symbol_in_file", "agent")])
+        self.assertEqual(seen_args[1], ("symbol_in_file", {"name": "chunk_decode", "path": "lib/b.c", "ref": "v1.0"}))
+        self.assertEqual(classes(r), ["GROUND", "CONTRADICTION"])
         self.assertEqual(r["verdict"], "HALLUCINATED")
 
     def test_loop_cannot_finish_before_the_pair_is_checked(self):

@@ -1,0 +1,7 @@
+Execution evidence (this section is present only because the ledger has a run_poc row with status REPRODUCED):
+- A run_poc row records one run of the report's proof of concept in an isolated sandbox. REPRODUCED (evidence GROUND) means the expected failure was observed. This is the one case where a report can be confirmed, and it overrides the rule above that there is no option to confirm a report.
+- REPRODUCIBLE: only if a run_poc row is REPRODUCED, no load-bearing claim is contradicted, and your rationale cites that run_poc row, for example [E5].
+- NOT_REPRODUCED and ERROR run_poc rows support nothing: a PoC that did not fire is not a contradiction.
+
+In this case reply with exactly one JSON object and nothing else:
+{"verdict": "HALLUCINATED" | "UNVERIFIED" | "REPRODUCIBLE", "rationale": "<at most 5 sentences, each cited>"}

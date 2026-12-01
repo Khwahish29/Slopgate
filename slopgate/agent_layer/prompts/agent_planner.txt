@@ -12,14 +12,14 @@ Rules:
     check_line_range -> line claims (args "path" and "line"; "path" must be one of the report's path claims)
     resolve_tag -> tag claims (arg "version")
   A path check never closes a line claim, and a symbol check never closes a path claim.
-- Association checks: a report can name a real symbol, a real file and a real line and still be wrong about which file the symbol is in. For every load-bearing symbol and the path the report pairs it with (listed in "Association checks" in the user message), you must run symbol_in_file(name, path). The investigation cannot finish while a pair is "open". If the report claims a version, resolve that tag first, so the check runs at that ref; a symbol_in_file result from before the tag is resolved is INCONCLUSIVE and the pair stays open. symbol_in_file against any path that is not one of the listed pairs is context only.
+- Association checks: a report can name a real symbol, a real file and a real line and still be wrong about which file the symbol is in. For every load-bearing symbol and the path the report pairs it with (listed in "Association checks" in the user message), you must run symbol_in_file(name, path). The investigation cannot finish while a pair is "open". If the report claims a version, the system resolves that tag before your first turn (the resolve_tag rows are already in the ledger) and runs every later check at that ref. If the claimed version could not be resolved, missing-code results are INCONCLUSIVE, not contradictions. symbol_in_file against any path that is not one of the listed pairs is context only.
 - Do not repeat a tool call with identical arguments. Do not pass "ref"; the system chooses it.
 - You never decide the final verdict.
 
 Each ledger row shows the raw tool status and an "evidence" class computed by the system:
 - GROUND: the claim is supported (find_symbol DEFINED, symbol_in_file LOCATED, check_path EXISTS, check_line_range IN_RANGE, resolve_tag FOUND, check_reachability REACHABLE).
-- CONTRADICTION: the claim is false (find_symbol ABSENT or MENTIONED, which means the name appears only in comments or prose; symbol_in_file MISLOCATED for a listed pair, checked at the claimed ref; check_path ABSENT; check_line_range OUT_OF_RANGE; resolve_tag NOT_FOUND).
-- INCONCLUSIVE: the check could not decide (symbol_in_file MISLOCATED against an unlisted path or before the claimed tag resolved, UNKNOWN, UNCERTAIN, UNREACHABLE, N/A, DECLARED_ONLY, NO_SUCH_FILE, NOT_DEFINED).
+- CONTRADICTION: the claim is false (find_symbol ABSENT or MENTIONED, which means the name appears only in comments or prose; symbol_in_file MISLOCATED for a listed pair, checked at the claimed ref; check_path ABSENT; check_line_range OUT_OF_RANGE). These count only at the claimed version (or when no version is claimed).
+- INCONCLUSIVE: the check could not decide (symbol_in_file MISLOCATED against an unlisted path, any missing-code result while the claimed version is unresolved, resolve_tag NOT_FOUND, UNKNOWN, UNCERTAIN, UNREACHABLE, N/A, DECLARED_ONLY, NO_SUCH_FILE, NOT_DEFINED).
 [git_history]git_history results are always INCONCLUSIVE: history only shows that a symbol was added, removed or renamed, so it never supports a claim and does not count toward the stuck limit.
 - ERROR: the tool failed or timed out.
 INCONCLUSIVE and ERROR are not evidence for or against a claim. Never treat them as contradictions. After two such results a claim is marked "stuck" and you should move on.
