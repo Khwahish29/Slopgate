@@ -77,8 +77,13 @@ def make_preexec(limits):
     def fn():
         os.setsid()
         mb = limits["mem_mb"] * 1024 * 1024
-        for res, val in ((resource.RLIMIT_CPU, limits["cpu_s"]), (resource.RLIMIT_FSIZE, limits["file_mb"] * 1024 * 1024),
-                         (resource.RLIMIT_NPROC, 256), (resource.RLIMIT_CORE, 0)):
+        caps = [(resource.RLIMIT_CPU, limits["cpu_s"]), (resource.RLIMIT_FSIZE, limits["file_mb"] * 1024 * 1024),
+                (resource.RLIMIT_CORE, 0)]
+        # RLIMIT_NPROC counts every process of the user. In the container that is just this job; on a
+        # developer machine (macOS) the user already runs hundreds, so the cap would stop even the compiler.
+        if sys.platform.startswith("linux"):
+            caps.append((resource.RLIMIT_NPROC, 256))
+        for res, val in caps:
             resource.setrlimit(res, (val, val))
         try:                                     # ASan reserves huge virtual ranges, so only cap when not sanitising
             if os.environ.get("SLOPGATE_CAP_AS", "") == "1":
