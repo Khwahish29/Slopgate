@@ -14,7 +14,9 @@ from slopgate.agent_layer.llm import (LLMBackend, ModelError, RateLimitError, Sc
 from slopgate.agent_layer.prose_extract import ProseRuleBackend            # noqa: E402
 from slopgate.agent_layer.tools import Workspace                           # noqa: E402
 
-SRC = "int\nchunk_decode(char *p)\n{\n  return *p;\n}\n"
+# one-line signature so both parsers (regex and tree-sitter) see a definition; these tests are about
+# links and model failures, not parsing, and must pass in either CI job
+SRC = "int chunk_decode(char *p)\n{\n  return *p;\n}\n"
 
 
 def repo():
