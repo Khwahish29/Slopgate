@@ -39,7 +39,8 @@ SIGNALS = {signal.SIGSEGV: "SIGSEGV", signal.SIGABRT: "SIGABRT", signal.SIGFPE: 
            signal.SIGBUS: "SIGBUS", signal.SIGILL: "SIGILL"}
 ASAN = re.compile(r"ERROR: (AddressSanitizer|LeakSanitizer|MemorySanitizer|UndefinedBehaviorSanitizer|ThreadSanitizer): ([A-Za-z0-9_-]+)")
 UBSAN = re.compile(r"^(\S+?):(\d+):\d+: runtime error: (.+)$", re.M)
-FRAME = re.compile(r"^\s*#\d+ 0x[0-9a-f]+ in (\S+) (\S+?)(?::\d+)?(?::\d+)?\s*$", re.M)
+FRAME = re.compile(r"^\s*#(\d+) 0x[0-9a-f]+ in (\S+) (\S+?)(?::\d+)?(?::\d+)?\s*$", re.M)
+STARTUP = {"_start", "start", "main_start", "__libc_start_main"}     # process start-up, never the bug
 VALGRIND = re.compile(r"==\d+== (Invalid (?:read|write) of size \d+|Conditional jump or move depends on uninitialised|Process terminating with default action of signal \d+ \((\w+)\))")
 
 
@@ -145,9 +146,15 @@ def parse_crash(res, root=""):
     if res.get("signal") in SIGNALS.values() and not res.get("timed_out"):   # SIGKILL (timeout, OOM) is not a crash
         obs["signal"] = res["signal"]
     frames = []
-    for fn, loc in FRAME.findall(text):
+    for n, (idx, fn, loc) in enumerate(FRAME.findall(text)):
+        # only the crash stack: ASan follows it with "allocated by" / "freed by" stacks, each restarting at #0
+        if n and idx == "0":
+            break
+        name = fn.split("+0x")[0]                # unsymbolized "start+0x1b4c" (macOS)
+        if name in STARTUP:
+            continue
         if not fn.startswith("__") and "libc" not in loc and "libasan" not in loc and "sanitizer" not in loc:
-            frames.append((fn, loc.rsplit(":", 1)[0] if ":" in loc else loc))
+            frames.append((name, loc.rsplit(":", 1)[0] if ":" in loc else loc))
     if frames:
         obs["frames"] = [f for f, _ in frames[:12]]
         obs.setdefault("crash_in", frames[0][1])
