@@ -33,6 +33,39 @@ jobs:
       - name: Run tests
         run: python -W ignore -m unittest discover -s tests -v
 
+  safety-gate:
+    name: Safety gate (no real report closed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          python -c "import tree_sitter, tree_sitter_c"
+
+      - name: Build D1, D3 and D4
+        run: |
+          python -m slopgate.datasets.d1
+          python -m slopgate.datasets.d3_d4
+
+      - name: Run b1_skeptic
+        env:
+          SLOPGATE_PARSER: treesitter
+        run: |
+          for d in d1 d3 d4; do
+            python -m slopgate.evaluation.resume --data corpus/$d/$d.jsonl --systems b1_skeptic --out results/gate/$d
+          done
+
+      - name: Fail if any real report is closed
+        run: python -m slopgate.evaluation.gate --results results/gate --systems b1_skeptic --datasets d1 d3 d4
+
   reproduce:
     name: Offline evaluation reproduction
     runs-on: ubuntu-24.04
