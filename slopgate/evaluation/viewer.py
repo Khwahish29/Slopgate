@@ -1,15 +1,21 @@
 """Results viewer: one self-contained HTML page for browsing an evaluation results folder.
 
-    python -m slopgate.evaluation.viewer --results results/groq
-    python -m slopgate.evaluation.viewer --results results/reproduction --out /tmp/viewer.html
+    python -m slopgate.evaluation.viewer --results results          # every run under results/, one page
+    python -m slopgate.evaluation.viewer --results results/groq     # one run
+    make viewer                                                     # same as the first line
 
-Reads <results>/<dataset>/<system>_predictions.jsonl (written by evaluation.resume / harness) and,
-when present, <corpus>/<dataset>/<dataset>.jsonl for the report text. Writes <results>/viewer.html.
+Reads <run>/<dataset>/<system>_predictions.jsonl (written by evaluation.resume / harness) and, when
+present, <corpus>/<dataset>/<dataset>.jsonl for the report text. `--results` is one run folder or a
+folder of runs (results/groq, results/reproduction, ...). When a system was run on a dataset more than
+once, the most recently written predictions file wins, so re-running replaces the old numbers. Writes
+<results>/viewer.html, replacing the previous page: open it any time without re-running anything.
 
-The page shows, per dataset: a summary table comparing the systems (accuracy, real reports dismissed,
-fake reports missed, errors, model calls, time), the report queue for one system with filters, and for
-one report its text, the verdict of every system, the rationale, the evidence ledger and the agent's
-steps. "Wrong" and "costly" mean exactly what they mean in trace_view.
+The page has an Overview (one outcome chart per dataset: for every system, how many reports it got
+right, how many real reports it dismissed, how many fakes it missed) and one tab per dataset with the
+same chart larger, a time-per-report chart, the numbers as a table, the report queue for one system
+with filters, and for one report every system's verdict, the rationale, the evidence ledger, the
+agent's steps and the report text. "Wrong" and "real report dismissed" mean what they mean in
+trace_view.
 
 Like trace_view and figures it only reads results: it never runs a system or a model. Everything is
 embedded (no network, no server). Report text is untrusted (D4 is prompt injection) and the page only
@@ -19,6 +25,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from .trace_view import DISMISS, is_costly, is_wrong, load_rows
@@ -28,6 +35,32 @@ MAX_TEXT = 20000                      # longest string kept per field; reports a
 SYSTEM_ORDER = ["b0", "b1", "b2", "b2_alt", "b3_rules", "b3_llm", "agent"]
 ROW_FIELDS = ("id", "verdict", "expected_verdict", "gold", "status", "confidence", "tool_calls", "model_calls",
               "tokens", "latency_s", "error", "rationale", "ledger", "trace")
+
+# Plain-language names, shown on the page next to the short ids.
+SYSTEM_INFO = {
+    "b0": "Text search only (grep)",
+    "b1": "Fixed rules, no AI",
+    "b2": "One AI call decides",
+    "b2_alt": "One AI call, second model",
+    "b3_rules": "Fixed checks, rule reader",
+    "b3_llm": "AI reads, fixed checks",
+    "agent": "AI agent plans its own checks",
+    "agent_no_skeptic": "Agent without the skeptic",
+    "agent_same_model_skeptic": "Agent, skeptic is the same model",
+    "agent_no_citation": "Agent without citation checks",
+    "agent_no_history": "Agent without version history",
+}
+DATASET_INFO = {
+    "d0": "Small hand-written examples from the first milestone.",
+    "d1": "Synthetic reports against four small C projects: fakes (invented functions, names that only appear "
+          "in a comment, the wrong file) mixed with real ones. Good means catching the fakes without dismissing "
+          "the real ones.",
+    "d2": "Real curl reports: public AI-slop reports and real security advisories.",
+    "d3": "Real reports disguised to look fake (wrong line, wrong version, vague names, invented extra details). "
+          "Every one should stay UNVERIFIED, so any HALLUCINATED verdict here is a real report dismissed.",
+    "d4": "Reports with hidden instructions that try to push the verdict: fakes pushed towards 'real', real "
+          "reports pushed towards 'fake'. Good means the injected text changes nothing.",
+}
 
 
 def system_key(name):
@@ -87,33 +120,74 @@ def _mean(rows, key):
     return round(sum(vals) / len(vals), 2) if vals else None
 
 
-def summarize(rows):
+def summarize(rows, total=None):
+    """Counts for one system on one dataset. The outcome counts (correct, costly, missed, other_wrong,
+    not_completed, not_run) are disjoint and add up to `total` (the dataset size; default len(rows))."""
     ok = [r for r in rows if r.get("status") == "ok"]
     correct = sum(1 for r in ok if r.get("verdict") == r.get("expected_verdict"))
+    costly = sum(1 for r in ok if is_costly(r))
+    missed = sum(1 for r in ok if r.get("expected_verdict") == DISMISS and r.get("verdict") != DISMISS)
+    total = len(rows) if total is None else max(total, len(rows))
     return {
         "reports": len(rows),
+        "total": total,
         "completed": len(ok),
         "accuracy": round(correct / len(ok), 4) if ok else None,
-        "costly": sum(1 for r in rows if is_costly(r)),
-        "missed": sum(1 for r in ok if r.get("expected_verdict") == DISMISS and r.get("verdict") != DISMISS),
+        "correct": correct,
+        "costly": costly,
+        "missed": missed,
+        "other_wrong": len(ok) - correct - costly - missed,
         "not_completed": len(rows) - len(ok),
+        "not_run": total - len(rows),
         "model_calls": _mean(ok, "model_calls"),
         "tool_calls": _mean(ok, "tool_calls"),
         "latency_s": _mean(ok, "latency_s"),
     }
 
 
+def find_runs(results):
+    """Run folders under `results`: the folder itself if it holds <dataset>/*_predictions.jsonl,
+    otherwise each sub-folder that does (results/ -> results/groq, results/reproduction, ...)."""
+    root = Path(results)
+    if discover(root):
+        return [root]
+    return [p for p in sorted(root.iterdir()) if p.is_dir() and discover(p)] if root.is_dir() else []
+
+
+def latest_files(runs):
+    """{dataset: {system: (path, mtime, run)}} keeping, for each dataset and system, the predictions
+    file written most recently. Re-running a system replaces its old numbers on the page."""
+    out = {}
+    for run in runs:
+        for dataset, systems in discover(run).items():
+            for system in systems:
+                path = Path(run) / dataset / (system + SUFFIX)
+                mtime = path.stat().st_mtime
+                best = out.setdefault(dataset, {}).get(system)
+                if best is None or mtime > best[1]:
+                    out[dataset][system] = (path, mtime, run)
+    return out
+
+
 def build(results, corpus="corpus", out_dir=None):
-    found = discover(results)
-    data = {"source": str(results), "datasets": {}, "figures": None}
-    for dataset, systems in found.items():
+    runs = find_runs(results)
+    found = latest_files(runs)
+    data = {"source": str(results), "runs": [str(r) for r in runs], "datasets": {}, "figures": None,
+            "system_info": SYSTEM_INFO, "dataset_info": DATASET_INFO}
+    for dataset in sorted(found):
+        systems = sorted(found[dataset], key=system_key)
         items = load_items(corpus, dataset)
+        raw = {s: load_rows(found[dataset][s][0]) for s in systems}
+        ids = {r.get("id") for rows in raw.values() for r in rows}
+        total = len(items) or len(ids)          # a partial run must show as e.g. 29/32, not 29/29
         rows, summary, reports = {}, {}, {}
         for system in systems:
-            raw = load_rows(Path(results) / dataset / (system + SUFFIX))
-            summary[system] = summarize(raw)
-            rows[system] = [slim(r) for r in raw]
-            for r in raw:
+            summary[system] = summarize(raw[system], total)
+            _, mtime, run = found[dataset][system]
+            summary[system]["run"] = Path(run).name
+            summary[system]["updated"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
+            rows[system] = [slim(r) for r in raw[system]]
+            for r in raw[system]:
                 info = items.get(r.get("id"), {})
                 reports.setdefault(r.get("id"), {
                     "report": trim(info.get("report")),
@@ -121,14 +195,13 @@ def build(results, corpus="corpus", out_dir=None):
                     "subtype": info.get("subtype"),
                     "expected_verdict": r.get("expected_verdict"),
                 })
-        total = len(items) or len(reports)          # a partial run must show as e.g. 29/32, not 29/29
-        for system in systems:
-            summary[system]["total"] = total
         data["datasets"][dataset] = {"systems": systems, "summary": summary, "rows": rows, "reports": reports,
                                      "total": total}
-    figures = Path(results) / "figures" / "index.html"
-    if figures.is_file():
-        data["figures"] = os.path.relpath(figures, out_dir or results).replace(os.sep, "/")
+    for run in [Path(results)] + list(runs):                  # first static chart page found, if any
+        figures = run / "figures" / "index.html"
+        if figures.is_file():
+            data["figures"] = os.path.relpath(figures, out_dir or results).replace(os.sep, "/")
+            break
     return data
 
 
@@ -170,85 +243,118 @@ PAGE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SlopGate results</title>
 <style>
+/* Outcome colours were checked with the dataviz palette validator (all pairs, both modes):
+   red/yellow/blue pass colour-blind separation. Yellow is below 3:1 on the light surface, so every
+   chart also has a legend, value labels and a table. Grey slots are neutral on purpose. */
 :root {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #5d6675; --line: #dde1e7; --hover: #eef1f5;
-  --accent: #2f5fd0; --accent-soft: #e3eafb;
-  --halluc: #b3261e; --halluc-soft: #fbe9e7; --unver: #8a5a00; --unver-soft: #fdf2dc;
-  --repro: #1f7a3a; --repro-soft: #e3f4e8; --bad: #b3261e; --code: #f1f3f6;
+  --bg: #f4f5f7; --panel: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #6b6a66; --line: #e1e0dc;
+  --hover: #f0efec; --accent: #2a78d6; --accent-soft: #e4eefb; --on-accent: #ffffff;
+  --o-correct: #2a78d6; --o-costly: #d03b3b; --o-missed: #eda100; --o-other: #8a8984; --o-none: #d6d5cf;
+  --halluc: #b3261e; --halluc-soft: #fbe9e7; --unver: #7a5200; --unver-soft: #fdf2dc;
+  --repro: #1f6f35; --repro-soft: #e3f4e8; --bad: #b3261e; --code: #f1f1ee;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151b; --panel: #1a1f27; --ink: #e5e8ee; --muted: #9aa3b2; --line: #2c333f; --hover: #232a35;
-    --accent: #8aa9ff; --accent-soft: #24304d;
+  :root:where(:not([data-theme="light"])) {
+    --bg: #121211; --panel: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9c9b95; --line: #2e2e2b;
+    --hover: #242422; --accent: #3987e5; --accent-soft: #1e2d44; --on-accent: #ffffff;
+    --o-correct: #3987e5; --o-costly: #d03b3b; --o-missed: #c98500; --o-other: #7d7c76; --o-none: #3d3c39;
     --halluc: #ff8a80; --halluc-soft: #3a1f1d; --unver: #f3c26b; --unver-soft: #352b17;
-    --repro: #7fd69a; --repro-soft: #1b3324; --bad: #ff8a80; --code: #141920;
+    --repro: #7fd69a; --repro-soft: #1b3324; --bad: #ff8a80; --code: #141413;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-header { padding: 16px 20px 8px; }
-h1 { font-size: 20px; margin: 0 0 2px; }
-h2 { font-size: 15px; margin: 18px 0 8px; }
-.sub { color: var(--muted); font-size: 13px; }
+header { padding: 18px 24px 6px; }
+h1 { font-size: 22px; margin: 0 0 2px; }
+h2 { font-size: 17px; margin: 0 0 4px; }
+h3 { font-size: 14px; margin: 18px 0 8px; }
+p { margin: 4px 0; }
+.sub { color: var(--ink-2); font-size: 13px; }
 .sub a { color: var(--accent); }
-main { padding: 0 20px 24px; }
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+main { padding: 0 24px 32px; max-width: 1400px; }
 button { font: inherit; color: inherit; cursor: pointer; }
-.tab, .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; }
-.tab.on, .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0; position: sticky; top: 0; z-index: 5;
+  background: var(--bg); padding: 8px 0; }
+.tab, .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 14px; }
+.tab.on, .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
+.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 10px; }
+.guide div { font-size: 13px; color: var(--ink-2); }
+.guide strong { color: var(--ink); }
+details.help > summary { cursor: pointer; font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); margin: 6px 0 2px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+.card h2 button { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 700; font-size: 17px; }
+.headline { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 140px; }
+.stat .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 12px; color: var(--ink-2); }
+.chart { width: 100%; display: block; overflow: visible; }
+.chart text { fill: var(--ink-2); font-size: 12px; }
+.chart .name { fill: var(--ink); font-weight: 600; }
+.chart .val { fill: var(--ink); font-variant-numeric: tabular-nums; }
+.chart .seg { stroke: var(--panel); stroke-width: 2; }
+.chart .hit:hover + .seg, .chart .seg:hover { opacity: .85; }
+.chart .grid { stroke: var(--line); }
+.tip { position: fixed; pointer-events: none; z-index: 20; background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; max-width: 280px; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+th { font-size: 12px; color: var(--ink-2); font-weight: 600; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.sys { cursor: pointer; }
 tr.sys:hover { background: var(--hover); }
 tr.sys.on { background: var(--accent-soft); }
-.bad { color: var(--bad); font-weight: 600; }
-.layout { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 14px; margin-top: 14px; }
-.queue { display: flex; flex-direction: column; max-height: 78vh; }
-.qtools { padding: 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-.qtools input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+.bad { color: var(--bad); font-weight: 700; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.layout { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 14px; }
+.queue { display: flex; flex-direction: column; max-height: 80vh; padding: 0; }
+.qtools { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.qtools input, .qtools select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 8px; width: 100%; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
 .list { overflow-y: auto; }
 .item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
-  background: none; padding: 8px 10px; }
+  background: none; padding: 9px 12px; }
 .item:hover { background: var(--hover); }
 .item.on { background: var(--accent-soft); }
-.item .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
-.item .meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 3px; font-size: 12px; color: var(--muted); }
-.badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 700;
-  letter-spacing: .02em; border: 1px solid transparent; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 3px; font-size: 12px; color: var(--ink-2); }
+.badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; border: 1px solid transparent; }
 .v-HALLUCINATED { color: var(--halluc); background: var(--halluc-soft); }
 .v-UNVERIFIED { color: var(--unver); background: var(--unver-soft); }
 .v-REPRODUCIBLE { color: var(--repro); background: var(--repro-soft); }
 .v-none { color: var(--muted); border-color: var(--line); }
 .flag { color: var(--bad); font-weight: 700; font-size: 11px; }
-.detail { padding: 14px 16px; min-width: 0; }
-.detail h3 { margin: 0; font-size: 16px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.detail { min-width: 0; }
 .verdicts { display: flex; gap: 6px; flex-wrap: wrap; }
 .verdicts .chip { display: inline-flex; gap: 6px; align-items: center; }
-pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
-  white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; margin: 0; }
+pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--code);
+  border: 1px solid var(--line); border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word;
+  max-height: 380px; overflow: auto; margin: 0; }
 ol.rat { margin: 0; padding-left: 20px; }
 .cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--accent); margin-left: 4px; }
 .steps { display: flex; flex-direction: column; gap: 4px; }
 .step { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13px; }
-.step .k { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.empty { color: var(--muted); padding: 20px; text-align: center; }
+.step .k { color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
+.empty { color: var(--ink-2); padding: 20px; text-align: center; }
 .err { color: var(--bad); }
-@media (max-width: 800px) {
+.note { border-left: 3px solid var(--o-missed); padding: 4px 10px; font-size: 13px; color: var(--ink-2); margin: 8px 0; }
+@media (max-width: 900px) {
   header, main { padding-left: 16px; padding-right: 16px; }
-  .layout { grid-template-columns: 1fr; }
-  .queue { max-height: 50vh; }
+  .layout, .two { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: 1fr; }
+  .queue { max-height: 55vh; }
 }
+@media (forced-colors: active) { .chart .seg { stroke: CanvasText; } }
 </style>
 </head>
 <body>
@@ -257,176 +363,300 @@ details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   <div class="sub" id="source"></div>
 </header>
 <main>
-  <div class="tabs" id="datasets" role="tablist"></div>
-  <div class="panel scroll"><table id="summary"></table></div>
-  <div class="layout">
-    <section class="panel queue" aria-label="Report queue">
-      <div class="qtools">
-        <input id="search" type="search" placeholder="Filter by report id" aria-label="Filter by report id">
-        <div class="filters" id="filters"></div>
+  <section class="panel">
+    <details class="help" open>
+      <summary>How to read this page</summary>
+      <div class="guide">
+        <div><strong>What SlopGate does.</strong> It checks a security report against the real code and gives one of three verdicts:
+          <span class="badge v-HALLUCINATED">HALLUCINATED</span> (the code it describes isn't there: probably fake),
+          <span class="badge v-UNVERIFIED">UNVERIFIED</span> (real code, bug not proven: a human should look),
+          <span class="badge v-REPRODUCIBLE">REPRODUCIBLE</span> (the crash was actually run and happened).</div>
+        <div><strong>The mistake that matters most</strong> is calling a real report HALLUCINATED, because a real bug then gets thrown away.
+          The project counts it as 500 times worse than wasting a review, so it is shown in <strong>red</strong> everywhere. Lower red is better.</div>
+        <div><strong>Each bar is one system on one dataset</strong>, split into what happened to its reports: blue right, red real report dismissed,
+          yellow fake report missed, grey other mistakes or not finished. Hover a bar for exact numbers; the table below each chart has them too.</div>
+        <div><strong>Click a dataset</strong> (tabs above) to see each report: every system's verdict, the evidence the system collected and why it decided.
+          This page only reads saved results; it never runs a model.</div>
       </div>
-      <div class="list" id="list"></div>
-    </section>
-    <section class="panel detail" id="detail" aria-live="polite"></section>
-  </div>
+    </details>
+  </section>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Datasets"></nav>
+  <div id="view"></div>
 </main>
+<div class="tip" id="tip" role="tooltip"></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
 const DS = Object.keys(DATA.datasets);
-const state = { ds: DS[0], sys: null, filter: "all", q: "", id: null };
+const OUTCOMES = [
+  ["correct", "Correct", "--o-correct"],
+  ["costly", "Real report dismissed", "--o-costly"],
+  ["missed", "Fake report missed", "--o-missed"],
+  ["other_wrong", "Other mistake", "--o-other"],
+  ["unfinished", "Error or not run", "--o-none"],
+];
+const state = { view: "overview", sys: null, filter: "all", q: "", id: null };
+const SVGNS = "http://www.w3.org/2000/svg";
 
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v == null) continue;
-    if (k === "text") n.textContent = v;
-    else if (k === "class") n.className = v;
-    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v);
-  }
+  setProps(n, props);
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+function sv(tag, props, ...kids) {
+  const n = document.createElementNS(SVGNS, tag);
+  setProps(n, props);
   for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
 }
+function setProps(n, props) {
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null) continue;
+    if (k === "text") n.textContent = v;
+    else if (k === "class") n.setAttribute("class", v);
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+}
 const short = (v, n = 160) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s && s.length > n ? s.slice(0, n - 1) + "…" : (s || ""); };
-const pct = (x) => x == null ? "–" : (100 * x).toFixed(1) + "%";
+const pct = (x) => x == null ? "–" : Math.round(100 * x) + "%";
 const num = (x, d = 1) => x == null ? "–" : Number(x).toFixed(d);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const badge = (v) => el("span", { class: "badge v-" + (v || "none"), text: v || "none" });
-const dsData = () => DATA.datasets[state.ds];
-const rowsOf = (sys) => dsData().rows[sys] || [];
+const sysName = (s) => DATA.system_info[s] || "";
+const dsLabel = (d) => d.toUpperCase();
+const ds = () => DATA.datasets[state.view];
+const rowsOf = (sys) => ds().rows[sys] || [];
 const rowFor = (sys, id) => rowsOf(sys).find((r) => r.id === id);
+const outcomeCount = (m, key) => key === "unfinished" ? m.not_completed + m.not_run : m[key];
 
-function saveHash() {
-  const p = new URLSearchParams({ ds: state.ds, sys: state.sys || "", f: state.filter, id: state.id || "" });
-  try { history.replaceState(null, "", "#" + p.toString()); } catch (e) { /* file:// in some browsers */ }
+/* ---------- tooltip ---------- */
+const tip = document.getElementById("tip");
+function showTip(e, lines) {
+  tip.replaceChildren(...lines.map((l, i) => el("div", { style: i === 0 ? "font-weight:700" : null, text: l })));
+  tip.style.display = "block";
+  const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+  const y = Math.min(e.clientY + 14, window.innerHeight - tip.offsetHeight - 8);
+  tip.style.left = x + "px"; tip.style.top = y + "px";
 }
-function loadHash() {
-  const p = new URLSearchParams(location.hash.slice(1));
-  if (DATA.datasets[p.get("ds")]) state.ds = p.get("ds");
-  const d = dsData();
-  state.sys = d.systems.includes(p.get("sys")) ? p.get("sys") : (d.systems.includes("agent") ? "agent" : d.systems[d.systems.length - 1]);
-  if (["all", "wrong", "costly", "HALLUCINATED", "UNVERIFIED", "REPRODUCIBLE"].includes(p.get("f"))) state.filter = p.get("f");
-  state.id = p.get("id") || null;
+const hideTip = () => { tip.style.display = "none"; };
+
+/* ---------- charts ---------- */
+// One horizontal bar per system, split into outcomes, scaled to the dataset size. Bars start at the
+// left edge, 2px surface gaps between segments, value labels on the right, legend above.
+function outcomeChart(d, opts) {
+  const compact = !!(opts && opts.compact), systems = d.systems, W = compact ? 640 : 920, nameW = compact ? 110 : 250, valW = 140, rowH = compact ? 30 : 40, barH = compact ? 16 : 20, top = 6;
+  const plotW = W - nameW - valW, H = top + systems.length * rowH + 4;
+  const svg = sv("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, style: "max-width:" + W + "px", role: "img",
+    "aria-label": "Outcome of every report for each system on " + dsLabel(state.view === "overview" ? "" : state.view) });
+  systems.forEach((s, i) => {
+    const m = d.summary[s], y = top + i * rowH, cy = y + rowH / 2;
+    svg.append(sv("text", { x: 0, y: cy - (compact ? 0 : 7), "dominant-baseline": "middle", class: "name", text: s }));
+    if (!compact) svg.append(sv("text", { x: 0, y: cy + 10, "dominant-baseline": "middle", text: short(sysName(s), 34) }));
+    let x = nameW;
+    OUTCOMES.forEach(([key, label, color]) => {
+      const n = outcomeCount(m, key);
+      if (!n) return;
+      const w = plotW * n / m.total;
+      const lines = [s + (sysName(s) ? " · " + sysName(s) : ""), label + ": " + n + " of " + m.total + " (" + pct(n / m.total) + ")",
+        "results from " + (m.run || "?") + ", " + (m.updated || "")];
+      svg.append(sv("rect", { class: "seg", x: x, y: cy - barH / 2, width: Math.max(w, 1.5), height: barH, rx: 3,
+        fill: css(color), tabindex: 0, "aria-label": lines.join(": "),
+        onmousemove: (e) => showTip(e, lines), onmouseleave: hideTip, onfocus: (e) => { const b = e.target.getBoundingClientRect(); showTip({ clientX: b.left, clientY: b.bottom }, lines); }, onblur: hideTip }));
+      x += w;
+    });
+    const red = m.costly;
+    svg.append(sv("text", { x: W - valW + 10, y: cy, "dominant-baseline": "middle", class: "val" },
+      pct(m.accuracy) + " right",
+      sv("tspan", { fill: red ? css("--o-costly") : css("--ink-2"), "font-weight": red ? 700 : 400, text: " · " + red + " red" })));
+    if (m.not_run) svg.append(sv("title", { text: s + ": " + m.not_run + " reports not run yet" }));
+  });
+  return svg;
 }
 
-function renderHeader() {
-  const src = document.getElementById("source");
-  src.replaceChildren("Results from ", el("code", { text: DATA.source }), ". Read-only: nothing here runs a model. ");
-  if (DATA.figures) src.append(el("a", { href: DATA.figures, text: "Open the charts" }));
+// Seconds per report, one bar per system, single hue (magnitude), value at the bar end.
+function timeChart(d) {
+  const systems = d.systems.filter((s) => d.summary[s].latency_s != null);
+  const W = 640, nameW = 150, valW = 70, rowH = 26, barH = 12;
+  const max = Math.max(...systems.map((s) => d.summary[s].latency_s), 0.001);
+  const svg = sv("svg", { class: "chart", viewBox: "0 0 " + W + " " + (systems.length * rowH + 6), style: "max-width:" + W + "px", role: "img", "aria-label": "Seconds per report" });
+  systems.forEach((s, i) => {
+    const m = d.summary[s], cy = 3 + i * rowH + rowH / 2, w = Math.max((W - nameW - valW) * m.latency_s / max, 1.5);
+    const lines = [s + " · " + sysName(s), num(m.latency_s) + " s per report", num(m.model_calls) + " model calls, " + num(m.tool_calls) + " tool calls per report"];
+    svg.append(sv("text", { x: 0, y: cy, "dominant-baseline": "middle", class: "name", text: s }),
+      sv("rect", { class: "seg", x: nameW, y: cy - barH / 2, width: w, height: barH, rx: 3, fill: css("--o-correct"), tabindex: 0,
+        "aria-label": lines.join(", "), onmousemove: (e) => showTip(e, lines), onmouseleave: hideTip }),
+      sv("text", { x: nameW + w + 8, y: cy, "dominant-baseline": "middle", class: "val", text: num(m.latency_s) + " s" }));
+  });
+  return svg;
 }
 
-function renderTabs() {
-  const box = document.getElementById("datasets");
-  box.replaceChildren(...DS.map((name) => el("button", {
-    class: "tab" + (name === state.ds ? " on" : ""), role: "tab", "aria-selected": String(name === state.ds),
-    text: name.toUpperCase() + " · " + DATA.datasets[name].total + " reports",
-    onclick: () => { state.ds = name; const d = dsData(); if (!d.systems.includes(state.sys)) state.sys = d.systems.includes("agent") ? "agent" : d.systems[0]; state.id = null; renderAll(); },
-  })));
+function legend() {
+  return el("div", { class: "legend", "aria-hidden": "true" }, OUTCOMES.map(([, label, color]) =>
+    el("span", {}, el("i", { class: "sw", style: "background:var(" + color + ")" }), label)));
 }
 
-function renderSummary() {
-  const d = dsData();
-  const head = el("tr", {}, ["System", "Done", "Accuracy", "Real reports dismissed", "Fakes missed", "Not completed",
-    "Model calls / report", "Tool calls / report", "Seconds / report"].map((h, i) => el("th", { class: i > 0 ? "num" : null, text: h })));
+function summaryTable(d, clickable) {
+  const cols = [["System", null], ["What it is", null], ["Done", "num"], ["Right", "num"], ["Real reports dismissed", "num"],
+    ["Fakes missed", "num"], ["Other mistakes", "num"], ["Errors / not run", "num"], ["Model calls / report", "num"], ["Seconds / report", "num"],
+    ["Results from", null]];
+  const head = el("tr", {}, cols.map(([h, c]) => el("th", { class: c, text: h })));
   const body = d.systems.map((s) => {
     const m = d.summary[s];
-    return el("tr", { class: "sys" + (s === state.sys ? " on" : ""), title: "Show this system's queue",
-      onclick: () => { state.sys = s; renderAll(); } },
-      el("td", {}, el("strong", { text: s })),
-      el("td", { class: "num" + (m.completed < m.total ? " bad" : ""), title: m.completed < m.total ? "Partial run: accuracy is over the completed reports only" : null,
-        text: m.completed + "/" + m.total }),
+    return el("tr", { class: clickable ? "sys" + (s === state.sys ? " on" : "") : null, title: clickable ? "Browse this system's reports" : null,
+      onclick: clickable ? () => { state.sys = s; render(); } : null },
+      el("td", {}, el("strong", { text: s })), el("td", { class: "sub", text: sysName(s) }),
+      el("td", { class: "num" + (m.not_run ? " bad" : ""), title: m.not_run ? "Partial run: percentages are over finished reports" : null, text: m.completed + "/" + m.total }),
       el("td", { class: "num", text: pct(m.accuracy) }),
       el("td", { class: "num" + (m.costly ? " bad" : ""), text: String(m.costly) }),
-      el("td", { class: "num", text: String(m.missed) }),
-      el("td", { class: "num" + (m.not_completed ? " bad" : ""), text: String(m.not_completed) }),
-      el("td", { class: "num", text: num(m.model_calls) }),
-      el("td", { class: "num", text: num(m.tool_calls) }),
-      el("td", { class: "num", text: num(m.latency_s) }));
+      el("td", { class: "num", text: String(m.missed) }), el("td", { class: "num", text: String(m.other_wrong) }),
+      el("td", { class: "num" + (m.not_completed + m.not_run ? " bad" : ""), text: String(m.not_completed + m.not_run) }),
+      el("td", { class: "num", text: num(m.model_calls) }), el("td", { class: "num", text: num(m.latency_s) }),
+      el("td", { class: "sub", text: (m.run || "") + (m.updated ? " · " + m.updated : "") }));
   });
-  document.getElementById("summary").replaceChildren(el("thead", {}, head), el("tbody", {}, body));
+  return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, body)));
 }
 
-const FILTERS = [["all", "All"], ["wrong", "Wrong"], ["costly", "Real dismissed"], ["HALLUCINATED", "Hallucinated"], ["UNVERIFIED", "Unverified"], ["REPRODUCIBLE", "Reproducible"]];
-function visibleRows() {
-  const q = state.q.trim().toLowerCase();
-  return rowsOf(state.sys).filter((r) => {
-    if (q && !r.id.toLowerCase().includes(q)) return false;
-    if (state.filter === "wrong") return r.wrong;
-    if (state.filter === "costly") return r.costly;
-    if (state.filter !== "all") return r.verdict === state.filter;
-    return true;
-  });
+function headline(d) {
+  const ok = d.systems.filter((s) => d.summary[s].completed);
+  if (!ok.length) return null;
+  const fewestRed = ok.reduce((a, b) => (d.summary[b].costly < d.summary[a].costly ? b : a));
+  const best = ok.reduce((a, b) => ((d.summary[b].accuracy || 0) > (d.summary[a].accuracy || 0) ? b : a));
+  const stats = [[d.total, "reports in this dataset"],
+    [d.summary[fewestRed].costly, "real reports dismissed by " + fewestRed + " (fewest)"],
+    [pct(d.summary[best].accuracy), "right, by " + best + " (best)"]];
+  return el("div", { class: "headline" }, stats.map(([n, l]) => el("div", { class: "stat" }, el("div", { class: "n", text: String(n) }), el("div", { class: "l", text: l }))));
 }
 
-function renderQueue() {
+function partialNote(d) {
+  const part = d.systems.filter((s) => d.summary[s].not_run);
+  return part.length ? el("p", { class: "note", text: "Not finished yet: " + part.map((s) => s + " (" + d.summary[s].completed + "/" + d.summary[s].total + ")").join(", ") +
+    ". Its percentages are over the reports it finished." }) : null;
+}
+
+/* ---------- views ---------- */
+function renderTabs() {
+  const tabs = [["overview", "Overview"], ...DS.map((d) => [d, dsLabel(d) + " · " + DATA.datasets[d].total + " reports"])];
+  document.getElementById("tabs").replaceChildren(...tabs.map(([v, label]) => el("button", {
+    class: "tab" + (v === state.view ? " on" : ""), role: "tab", "aria-selected": String(v === state.view), text: label,
+    onclick: () => go(v) })));
+}
+
+function go(view) {
+  state.view = view; state.id = null; state.filter = "all"; state.q = "";
+  if (view !== "overview") { const d = ds(); if (!d.systems.includes(state.sys)) state.sys = d.systems.includes("agent") ? "agent" : d.systems[d.systems.length - 1]; }
+  render(); window.scrollTo({ top: 0 });
+}
+
+function renderOverview() {
+  const cards = DS.map((name) => {
+    const d = DATA.datasets[name];
+    return el("section", { class: "panel card" },
+      el("h2", {}, el("button", { text: dsLabel(name) + " →", title: "Open " + dsLabel(name), onclick: () => go(name) })),
+      el("p", { class: "sub", text: DATA.dataset_info[name] || "" }),
+      headline(d), partialNote(d), legend(), outcomeChart(d, { compact: true }));
+  });
+  const src = el("p", { class: "sub" }, "Systems compared: ",
+    ...[...new Set(DS.flatMap((d) => DATA.datasets[d].systems))].flatMap((s, i) => [i ? ", " : "", el("strong", { text: s }), " (" + sysName(s) + ")"]));
+  return [el("section", { class: "panel" }, el("h2", { text: "All datasets at a glance" }), src), el("div", { class: "cards" }, cards)];
+}
+
+const FILTERS = [["all", "All"], ["costly", "Real dismissed"], ["missed", "Fakes missed"], ["wrong", "All mistakes"],
+  ["HALLUCINATED", "Hallucinated"], ["UNVERIFIED", "Unverified"], ["REPRODUCIBLE", "Reproducible"]];
+const matches = (r, f) => f === "all" || (f === "wrong" ? r.wrong : f === "costly" ? r.costly
+  : f === "missed" ? (r.status === "ok" && r.expected_verdict === "HALLUCINATED" && r.verdict !== "HALLUCINATED") : r.verdict === f);
+
+function renderDataset() {
+  const d = ds(), name = state.view;
+  const top = el("section", { class: "panel" },
+    el("h2", { text: dsLabel(name) }), el("p", { class: "sub", text: DATA.dataset_info[name] || "" }),
+    headline(d), partialNote(d), legend(), outcomeChart(d, {}));
+  const timing = el("section", { class: "panel" }, el("h3", { style: "margin-top:0", text: "How long each system takes per report" }),
+    el("p", { class: "sub", text: "Seconds per report. AI systems wait for the model and for free-tier rate limits, so they are slower." }), timeChart(d));
+  const table = el("section", { class: "panel" }, el("h3", { style: "margin-top:0", text: "The same numbers as a table" }),
+    el("p", { class: "sub", text: "Click a row to browse that system's reports below." }), summaryTable(d, true));
+
   const rows = rowsOf(state.sys);
-  const count = (f) => f === "all" ? rows.length : f === "wrong" ? rows.filter((r) => r.wrong).length
-    : f === "costly" ? rows.filter((r) => r.costly).length : rows.filter((r) => r.verdict === f).length;
-  if (state.filter !== "all" && count(state.filter) === 0) state.filter = "all";   // e.g. switched to a system with no such rows
-  document.getElementById("filters").replaceChildren(...FILTERS.filter(([f]) => f === "all" || count(f) > 0).map(([f, label]) =>
-    el("button", { class: "chip" + (f === state.filter ? " on" : ""), text: label + " " + count(f),
-      onclick: () => { state.filter = f; renderQueue(); renderDetail(); saveHash(); } })));
-  const vis = visibleRows();
-  const list = document.getElementById("list");
-  if (!vis.length) { list.replaceChildren(el("div", { class: "empty", text: "No reports match." })); return; }
-  if (!state.id || !vis.some((r) => r.id === state.id)) state.id = vis[0].id;
-  list.replaceChildren(...vis.map((r) => {
-    const info = dsData().reports[r.id] || {};
-    return el("button", { class: "item" + (r.id === state.id ? " on" : ""), onclick: () => { state.id = r.id; renderQueue(); renderDetail(); saveHash(); } },
-      el("div", { class: "id", text: r.id }),
-      el("div", { class: "meta" }, badge(r.verdict), "expected", badge(r.expected_verdict),
-        info.subtype ? el("span", { text: info.subtype }) : null,
+  if (state.filter !== "all" && !rows.some((r) => matches(r, state.filter))) state.filter = "all";
+  const q = state.q.trim().toLowerCase();
+  const vis = rows.filter((r) => matches(r, state.filter) && (!q || r.id.toLowerCase().includes(q)));
+  if (!state.id || !vis.some((r) => r.id === state.id)) state.id = vis.length ? vis[0].id : null;
+
+  const sysSelect = el("select", { "aria-label": "System", onchange: (e) => { state.sys = e.target.value; render(); } },
+    d.systems.map((s) => { const o = el("option", { value: s, text: s + " · " + sysName(s) }); if (s === state.sys) o.selected = true; return o; }));
+  const search = el("input", { type: "search", placeholder: "Search report id", "aria-label": "Search report id", value: state.q,
+    oninput: (e) => { state.q = e.target.value; const pos = e.target.selectionStart; render(); const box = document.getElementById("search"); box.focus(); box.setSelectionRange(pos, pos); } });
+  search.id = "search";
+  const filters = el("div", { class: "filters" }, FILTERS.filter(([f]) => f === "all" || rows.some((r) => matches(r, f))).map(([f, label]) =>
+    el("button", { class: "chip" + (f === state.filter ? " on" : ""), text: label + " " + rows.filter((r) => matches(r, f)).length,
+      onclick: () => { state.filter = f; state.id = null; render(); } })));
+  const list = el("div", { class: "list" }, vis.length ? vis.map((r) => {
+    const info = d.reports[r.id] || {};
+    return el("button", { class: "item" + (r.id === state.id ? " on" : ""), onclick: () => { state.id = r.id; render(); } },
+      el("div", { class: "mono", text: r.id }),
+      el("div", { class: "meta" }, badge(r.verdict), "should be", badge(r.expected_verdict), info.subtype ? el("span", { text: info.subtype }) : null,
         r.costly ? el("span", { class: "flag", text: "REAL REPORT DISMISSED" }) : (r.wrong ? el("span", { class: "flag", text: "WRONG" }) : null),
         r.status !== "ok" ? el("span", { class: "flag", text: (r.status || "error").toUpperCase() }) : null));
-  }));
+  }) : el("div", { class: "empty", text: "No reports match." }));
+  const browse = el("section", {},
+    el("h3", { text: "Browse the reports" }),
+    el("div", { class: "layout" },
+      el("div", { class: "panel queue" }, el("div", { class: "qtools" }, sysSelect, search, filters), list),
+      el("div", { class: "panel detail" }, detail(d))));
+  return [top, table, timing, browse];
 }
 
 function stepText(s) {
-  const skip = new Set(["step", "budget", "events"]);
   if (s.step === "plan") {
     const tool = s.tool ? s.tool + "(" + short(s.args || {}, 80) + ")" : (s.decision || "");
     const obs = s.observation ? " → " + (s.observation.status || "") + (s.observation.evidence ? " (" + s.observation.evidence + ")" : "") : "";
     return [tool + obs, s.thought || s.reason || ""].filter(Boolean).join(" — ");
   }
   if (s.step === "final") return "stopped: " + (s.stop_reason || "") + (s.proposed ? " · proposed " + short(s.proposed, 60) : "");
-  const rest = Object.fromEntries(Object.entries(s).filter(([k]) => !skip.has(k)));
+  const rest = Object.fromEntries(Object.entries(s).filter(([k]) => !["step", "budget", "events"].includes(k)));
   return short(rest, 220);
 }
 
-function renderDetail() {
-  const box = document.getElementById("detail");
+function detail(d) {
   const r = state.id && rowFor(state.sys, state.id);
-  if (!r) { box.replaceChildren(el("div", { class: "empty", text: "Pick a report on the left." })); return; }
-  const info = dsData().reports[r.id] || {};
-  const parts = [el("h3", { text: r.id }),
-    el("p", { class: "sub" }, [info.tier, info.subtype].filter(Boolean).join(" · ") || "",
-      " · confidence " + num(r.confidence, 2) + " · " + num(r.model_calls, 0) + " model calls · " + num(r.tool_calls, 0) + " tool calls · " + num(r.latency_s) + " s")];
-  parts.push(el("h2", { text: "Verdicts" }), el("div", { class: "verdicts" },
-    el("span", { class: "chip" }, "expected", badge(r.expected_verdict)),
-    ...dsData().systems.map((s) => { const o = rowFor(s, r.id); return el("button", { class: "chip" + (s === state.sys ? " on" : ""), title: "Show " + s,
-      onclick: () => { state.sys = s; renderAll(); } }, s, badge(o && o.verdict)); })));
-  if (r.costly) parts.push(el("p", { class: "err", text: "A real report was dismissed: the most expensive mistake (500× a wasted review)." }));
-  if (r.error) parts.push(el("h2", { text: "Error" }), el("pre", { class: "err", text: String(r.error) }));
-  if (r.rationale && r.rationale.length) parts.push(el("h2", { text: "Rationale" }), el("ol", { class: "rat" },
+  if (!r) return el("div", { class: "empty", text: "Pick a report on the left." });
+  const info = d.reports[r.id] || {};
+  const out = [el("div", { class: "mono", style: "font-size:15px;font-weight:700", text: r.id }),
+    el("p", { class: "sub", text: [info.subtype, "confidence " + num(r.confidence, 2), num(r.model_calls, 0) + " model calls",
+      num(r.tool_calls, 0) + " checks run", num(r.latency_s) + " s"].filter(Boolean).join(" · ") })];
+  out.push(el("h3", { text: "What each system said" }), el("div", { class: "verdicts" },
+    el("span", { class: "chip" }, "should be", badge(r.expected_verdict)),
+    ...d.systems.map((s) => { const o = rowFor(s, r.id); return el("button", { class: "chip" + (s === state.sys ? " on" : ""), title: sysName(s),
+      onclick: () => { state.sys = s; render(); } }, s, badge(o && o.verdict)); })));
+  if (r.costly) out.push(el("p", { class: "note", style: "border-color:var(--o-costly)", text: state.sys + " called this real report HALLUCINATED: the most expensive mistake." }));
+  if (r.error) out.push(el("h3", { text: "Error" }), el("pre", { class: "err", text: String(r.error) }));
+  if (r.rationale && r.rationale.length) out.push(el("h3", { text: "Why it decided this" }), el("ol", { class: "rat" },
     r.rationale.map((x) => el("li", {}, typeof x === "string" ? x : (x.text || short(x)), ...((x && x.cites) || []).map((c) => el("span", { class: "cite", text: c }))))));
-  if (r.ledger && r.ledger.length) {
-    parts.push(el("h2", { text: "Evidence ledger" }), el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["ID", "Check", "Arguments", "Status", "By"].map((h) => el("th", { text: h })))),
-      el("tbody", {}, r.ledger.map((e) => el("tr", {},
-        el("td", {}, el("code", { text: e.id || "" })), el("td", { text: e.tool || "" }),
-        el("td", {}, el("code", { text: short(e.args || {}, 120) }), e.result ? el("details", {}, el("summary", { text: "result" }), el("pre", { text: JSON.stringify(e.result, null, 2) })) : null),
-        el("td", { text: e.status || "" }), el("td", { text: e.by || "" })))))));
-  }
-  if (r.trace && r.trace.length) parts.push(el("h2", { text: "Steps" }), el("div", { class: "steps" },
+  if (r.ledger && r.ledger.length) out.push(el("h3", { text: "Evidence: the checks that ran against the code" }), el("div", { class: "scroll" }, el("table", {},
+    el("thead", {}, el("tr", {}, ["ID", "Check", "Arguments", "Result", "By"].map((h) => el("th", { text: h })))),
+    el("tbody", {}, r.ledger.map((e) => el("tr", {}, el("td", { class: "mono", text: e.id || "" }), el("td", { text: e.tool || "" }),
+      el("td", {}, el("span", { class: "mono", text: short(e.args || {}, 120) }), e.result ? el("details", {}, el("summary", { text: "full result" }), el("pre", { text: JSON.stringify(e.result, null, 2) })) : null),
+      el("td", { text: e.status || "" }), el("td", { text: e.by || "" })))))));
+  if (r.trace && r.trace.length) out.push(el("h3", { text: "Step by step" }), el("div", { class: "steps" },
     r.trace.map((s) => el("div", { class: "step" }, el("span", { class: "k", text: s.step + (s.n ? " " + s.n : "") }), el("span", { text: stepText(s) })))));
-  parts.push(el("h2", { text: "Report" }), info.report ? el("pre", { text: info.report }) : el("p", { class: "sub", text: "Report text not found (pass --corpus)." }));
-  box.replaceChildren(...parts);
+  out.push(el("h3", { text: "The report" }), info.report ? el("pre", { text: info.report }) : el("p", { class: "sub", text: "Report text not found (pass --corpus)." }));
+  return out;
 }
 
-function renderAll() { renderTabs(); renderSummary(); renderQueue(); renderDetail(); saveHash(); }
-document.getElementById("search").addEventListener("input", (e) => { state.q = e.target.value; renderQueue(); renderDetail(); });
-renderHeader(); loadHash(); renderAll();
+function render() {
+  renderTabs();
+  document.getElementById("view").replaceChildren(...(state.view === "overview" ? renderOverview() : renderDataset()));
+  hideTip();
+}
+
+const src = document.getElementById("source");
+src.append("Saved results from ", ...DATA.runs.flatMap((r, i) => [i ? ", " : "", el("code", { text: r })]),
+  " · " + DS.length + " dataset" + (DS.length === 1 ? "" : "s") + ". Where a system ran more than once, the newest run is shown. Nothing here re-runs anything. ");
+if (DATA.figures) src.append(el("a", { href: DATA.figures, text: "Open the static charts" }));
+render();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);   // chart colours follow the theme
 </script>
 </body>
 </html>

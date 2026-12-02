@@ -21,12 +21,14 @@ make aggregate && make figures      # -> results/reproduction/figures/*.svg and 
 Input is `<results>/<dataset>/comparison/comparison.json` from `make aggregate`. A system missing from a dataset is drawn as `n/a`, not as zero.
 
 ## `slopgate/evaluation/viewer.py`
-One self-contained HTML page for browsing a results folder in a browser: no server, no network, no model calls.
+One self-contained HTML page with every saved result, for reading or presenting without running anything again: no server, no network, no model calls.
 
 ```
-make viewer RESULTS=results/groq                  # -> results/groq/viewer.html
-python -m slopgate.evaluation.viewer --results results/reproduction --corpus corpus --out viewer.html
+make viewer                                        # every run under results/ -> results/viewer.html
+python -m slopgate.evaluation.viewer --results results/groq    # one run -> results/groq/viewer.html
 ```
-Per dataset it shows a table comparing the systems (accuracy, real reports dismissed, fakes missed, reports not completed, model and tool calls, seconds per report), the report queue for one system with filters (wrong, real reports dismissed, by verdict, search by id), and for one report: every system's verdict, the rationale with its evidence citations, the evidence ledger, the agent's steps and the report text. A partial run shows as e.g. `29/32` in red, and its accuracy is over the completed reports only. "Wrong" and "real report dismissed" use `trace_view`'s definitions. Report text is untrusted (D4 is prompt injection): it is embedded so it cannot close the data block and is only ever inserted as text. If `<results>/figures/index.html` exists the page links to it.
+`--results` is either one run folder (`results/groq`) or a folder of runs (`results/`, holding `groq/`, `reproduction/`, ...). When the same system was run on the same dataset more than once, the predictions file written last wins, so after a re-run `make viewer` shows the new numbers; each system's row says which run and when. Rebuilding overwrites the same page, so there is always exactly one current `viewer.html`. `results/` is git-ignored, so to hand the page to someone, send the file itself.
+
+The page opens with a short guide to the verdicts and to why a dismissed real report is the costly mistake. **Overview** has, per dataset, a one-line description, headline numbers and an outcome chart: one bar per system, split into right (blue), real report dismissed (red), fake missed (yellow), other mistake and error/not run (grey). Each **dataset tab** shows that chart larger, the numbers as a table, seconds per report, and a report browser: filters (real dismissed, fakes missed, all mistakes, by verdict), search by id, and per report every system's verdict, the rationale with evidence citations, the evidence ledger, the agent's steps and the report text. A partial run shows as e.g. `29/32` in red. "Wrong" and "real report dismissed" use `trace_view`'s definitions. Chart colours passed the dataviz palette validator for colour-blind separation in light and dark mode; meaning is never colour alone (legend, value labels, table). Report text is untrusted (D4 is prompt injection): it is embedded so it cannot close the data block and is only ever inserted as text.
 
 Tests: `tests/test_trace_view.py`, `tests/test_figures.py`, `tests/test_viewer.py`.

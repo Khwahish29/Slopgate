@@ -61,6 +61,15 @@ class Summary(unittest.TestCase):
         self.assertAlmostEqual(s["accuracy"], 1 / 3, places=3)
         self.assertEqual(s["model_calls"], 2)
 
+    def test_outcomes_add_up_to_the_dataset(self):
+        rows = [row("a", "HALLUCINATED", "UNVERIFIED"), row("b", "UNVERIFIED", "HALLUCINATED"),
+                row("c", "REPRODUCIBLE", "UNVERIFIED"), row("d", "UNVERIFIED", "UNVERIFIED"),
+                row("e", None, "UNVERIFIED", status="error")]
+        s = viewer.summarize(rows, total=8)
+        self.assertEqual((s["correct"], s["costly"], s["missed"], s["other_wrong"], s["not_completed"], s["not_run"]),
+                         (1, 1, 1, 1, 1, 3))
+        self.assertEqual(sum(s[k] for k in ("correct", "costly", "missed", "other_wrong", "not_completed", "not_run")), 8)
+
     def test_empty(self):
         self.assertIsNone(viewer.summarize([])["accuracy"])
 
@@ -93,6 +102,37 @@ class Build(unittest.TestCase):
     def test_long_text_is_cut(self):
         self.assertIn("cut, 25000 characters", viewer.trim("x" * 25000))
         self.assertEqual(viewer.trim({"a": ["short"]}), {"a": ["short"]})
+
+
+class Runs(unittest.TestCase):
+    def test_folder_of_runs_is_combined_and_the_newest_run_wins(self):
+        results, corpus = tree({"b1": [row("r1", "HALLUCINATED", "UNVERIFIED")]}, ITEMS)
+        old_run = results.parent / "all" / "offline"
+        new_run = results.parent / "all" / "groq"
+        for run, verdict in ((old_run, "HALLUCINATED"), (new_run, "UNVERIFIED")):
+            (run / "d3").mkdir(parents=True)
+            (run / "d3" / "b1_predictions.jsonl").write_text(json.dumps(row("r1", verdict, "UNVERIFIED")) + "\n")
+        (old_run / "d3" / "b0_predictions.jsonl").write_text(json.dumps(row("r1", "UNVERIFIED", "UNVERIFIED")) + "\n")
+        os.utime(old_run / "d3" / "b1_predictions.jsonl", (1_000_000, 1_000_000))       # older
+        data = viewer.build(old_run.parent, corpus)
+        d = data["datasets"]["d3"]
+        self.assertEqual(sorted(Path(r).name for r in data["runs"]), ["groq", "offline"])
+        self.assertEqual(d["systems"], ["b0", "b1"])
+        self.assertEqual((d["summary"]["b1"]["run"], d["rows"]["b1"][0]["verdict"]), ("groq", "UNVERIFIED"))
+        self.assertEqual(d["summary"]["b0"]["run"], "offline")
+        self.assertRegex(d["summary"]["b1"]["updated"], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
+
+    def test_single_run_folder_still_works(self):
+        results, corpus = tree({"b1": [row("r1", "UNVERIFIED", "UNVERIFIED")]}, ITEMS)
+        self.assertEqual(viewer.find_runs(results), [results])
+
+    def test_rebuilding_replaces_the_page(self):
+        results, corpus = tree({"b1": [row("r1", "HALLUCINATED", "UNVERIFIED")]}, ITEMS)
+        out, _ = viewer.write(results, corpus=corpus)
+        (results / "d3" / "b1_predictions.jsonl").write_text(json.dumps(row("r1", "UNVERIFIED", "UNVERIFIED")) + "\n")
+        out2, _ = viewer.write(results, corpus=corpus)
+        self.assertEqual(out, out2)
+        self.assertEqual(embedded(out.read_text())["datasets"]["d3"]["rows"]["b1"][0]["verdict"], "UNVERIFIED")
 
 
 class Page(unittest.TestCase):
