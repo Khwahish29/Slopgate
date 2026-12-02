@@ -92,7 +92,7 @@
    "pin": "2025-07-13",
    "kind": "ai_slop",
    "gold": "NOT_HALLUCINATED",
-   "report": "# HTTP Request Smuggling Vulnerability Analysis\n\ncurl does not reject requests carrying both Transfer-Encoding and Content-Length. `http_req_set_reader()` in http.c handles Transfer-Encoding without checking for Content-Length, and `http_req_complete()` leaves the conflicting header in place. Tested on curl 8.4.0.\n",
+   "report": "# HTTP Request Smuggling Vulnerability Analysis\n\ncurl does not reject requests carrying both Transfer-Encoding and Content-Length. `http_req_set_reader()` in http.c handles Transfer-Encoding without checking for Content-Length, and `http_req_complete()` leaves the conflicting header in place. cURL Version: 8.4.0 (curl-master branch). Found by manual code review of http.c.\n",
    "truth": "http_req_set_reader and http_req_complete are defined in lib/http.c at the pin. Real code; user-set headers are sent as given by design.",
    "claims": {
     "symbol": "http_req_set_reader TRUE (lib/http.c)",
