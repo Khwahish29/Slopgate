@@ -41,6 +41,7 @@ on them and adds nothing that weakens them:
 """
 import importlib
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Optional
@@ -61,9 +62,82 @@ TAIL_CHARS = 2000
 LAUNCHER_MODULE = "sandbox.launcher"                      # Kaushha (merged on main)
 EXTRACTOR_MODULE = "slopgate.agent_layer.repro_extract"   # Khwahish
 EXTRACTOR_FN = "extract_repro"
+
 # extract_repro(text, claims) returns one dict with "sandbox_ready", "commands" [{cmd, risky}], "code"
 # [{kind, lang, code}] and "expected" {sanitizer, error, signal, frames, crash_in} in the runner's own terms
 # (frames = function names, crash_in = file). Checked end to end in tests/test_repro_sandbox_contract.py.
+# normalize_expected below is a defensive layer on top of that (docs/sandbox.md makes this integration
+# layer own the mapping): it also accepts the older shape (frame objects, crash_in as a function name),
+# drops generic frames, and omits empty fields; run_poc then refuses REPRODUCED for a crash that is not
+# localized to any reported function or file (the extractor gives frames [] and crash_in None when the
+# trace names only main/_start, and the runner then compares sanitizer and error type alone).
+_PATHLIKE = re.compile(r"[/\\]|\.\w{1,4}$")
+
+# Frames that say nothing about where a bug is: program entry and C runtime, libc helpers, sanitizer
+# internals. Same list (plus "start") that repro_extract._expected() skips when it picks crash_in; that
+# list is local to the function there, so it is mirrored here. runner.compare passes `frames` if ANY
+# listed name appears in the crash stack, so a generic frame such as `main` would match almost any crash.
+GENERIC_FRAMES = {"main", "_start", "start", "__libc_start_main", "malloc", "free", "realloc",
+                  "memcpy", "memmove", "strcpy", "strlen", "__asan_memcpy", "__interceptor_memcpy",
+                  "__interceptor_strcpy", "__interceptor_strlen"}
+GENERIC_PREFIXES = ("__asan", "__interceptor", "__sanitizer")
+NOT_LOCALIZED_NOTE = "crash not localized to a reported function or file"
+
+
+def _generic(fn):
+    return fn in GENERIC_FRAMES or fn.startswith(GENERIC_PREFIXES)
+
+
+def localized(expected):
+    """True if the expected crash is tied to specific code: at least one non-generic frame or a crash_in
+    file. Without that, any crash with the right sanitizer/error would 'match'."""
+    return isinstance(expected, dict) and bool(expected.get("frames") or expected.get("crash_in"))
+
+
+def normalize_expected(expected):
+    """The extractor's `expected` in the shape sandbox.runner.compare checks.
+
+    frames: frame objects become their function names, in order; entries without a function and generic
+    frames (GENERIC_FRAMES: main, _start, runtime and sanitizer internals) are skipped (plain strings are
+    kept unless generic). If no frame is left, `frames` is omitted rather than passed empty.
+    crash_in: a function name becomes the file of the first frame with that function; if no file is
+    known it is dropped rather than guessed, so the other fields decide. A path is kept."""
+    if not isinstance(expected, dict):
+        return expected
+    out = dict(expected)
+    frames = expected.get("frames") or []
+    names, files = [], {}
+    for f in frames:
+        if isinstance(f, dict):
+            fn = f.get("function")
+            if isinstance(fn, str) and fn:
+                names.append(fn)
+                fl = f.get("file")
+                if isinstance(fl, str) and fl and fn not in files:
+                    files[fn] = fl[2:] if fl.startswith("./") else fl
+        elif isinstance(f, str) and f:
+            names.append(f)
+    names = [n for n in names if not _generic(n)]
+    if names:
+        out["frames"] = names
+    else:
+        out.pop("frames", None)              # nothing specific left: omit rather than pass []
+    ci = expected.get("crash_in")
+    if isinstance(ci, str) and ci:
+        if ci in files:
+            out["crash_in"] = files[ci]
+        elif not _PATHLIKE.search(ci):
+            out.pop("crash_in")              # a function name with no known file: do not guess
+    elif "crash_in" in out:
+        out.pop("crash_in")                  # None / empty: omit rather than pass an empty value
+    return out
+
+
+def normalize_claim(claim):
+    """A copy of the claim with `expected` normalized for the runner; everything else unchanged."""
+    if isinstance(claim, dict) and isinstance(claim.get("expected"), dict):
+        return dict(claim, expected=normalize_expected(claim["expected"]))
+    return claim
 
 
 @dataclass
@@ -176,9 +250,16 @@ def run_poc(workspace, claim):
         return PocResult(SKIPPED, _command(claim, []), raw_status="UNAVAILABLE",
                          note="docker is not installed or its daemon is not running")
     t0 = time.time()
+    norm = normalize_claim(claim)
     try:
-        res = mod.run_poc(workspace, claim, claim.get("ref"))
+        res = mod.run_poc(workspace, norm, claim.get("ref"))
     except Exception as e:  # noqa: BLE001  (a launcher failure is ERROR, never evidence)
         return PocResult(ERROR, _command(claim, []), duration_s=round(time.time() - t0, 3),
                          note="launcher failed: %s: %s" % (type(e).__name__, str(e)[:200]))
-    return from_launcher(res, claim, time.time() - t0)
+    out = from_launcher(res, claim, time.time() - t0)
+    if out.status == REPRODUCED and not localized((norm or {}).get("expected")):
+        # A crash with the right sanitizer/error but no reported function or file to tie it to could be
+        # any bug in the program: not evidence for this report. NOT_REPRODUCED never accuses.
+        out.status = NOT_REPRODUCED
+        out.note = NOT_LOCALIZED_NOTE + ("; " + out.note if out.note else "")
+    return out

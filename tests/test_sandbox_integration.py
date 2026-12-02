@@ -26,6 +26,8 @@ from slopgate.evaluation.scoring import expected_label                        # 
 import test_agent as T                                                        # noqa: E402
 
 launcher = importlib.import_module("sandbox.launcher")                       # Kaushha's real module
+runner = importlib.import_module("sandbox.runner")                           # Kaushha's real crash comparison
+from slopgate.agent_layer.repro_extract import extract_repro                 # noqa: E402  Khwahish's real extractor
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPRO = {"type": "repro", "sandbox_ready": True,                           # extract_repro shape (docs/sandbox.md)
@@ -323,6 +325,196 @@ class Extractor(Base):
         with p:
             self.assertEqual(sandbox.find_repro_claim("x", [T.LB_SYM, REPRO]), REPRO)
         mod.extract_repro.assert_not_called()
+
+
+ASAN_REPORT = """# Heap buffer overflow in buf_append
+
+`buf_append()` in lib/buf.c copies a ping payload without checking its length.
+
+## Steps to reproduce
+
+```sh
+$ make CFLAGS="-fsanitize=address -g"
+$ ./pktcat poc/ping.bin
+```
+
+```
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000018
+WRITE of size 64 at 0x602000000018 thread T0
+    #0 0x55d1c0 in buf_append lib/buf.c:42:5
+    #1 0x55d2a4 in on_ping lib/proto.c:88:9
+    #2 0x55d3b8 in dispatch_packet lib/proto.c:131:13
+    #3 0x55d4c0 in main src/pktcat.c:57:5
+```
+"""
+
+# The same crash, but the report pasted an unsymbolized trace: no file for any frame.
+UNSYMBOLIZED_REPORT = """# Heap buffer overflow in buf_append
+
+## Steps to reproduce
+
+```sh
+$ ./pktcat poc/ping.bin
+```
+
+```
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000018
+    #0 0x55d1c0 in buf_append (/opt/pktbuf/pktcat+0x4f2a1)
+    #1 0x55d2a4 in on_ping (/opt/pktbuf/pktcat+0x4f3b2)
+```
+"""
+
+
+class ExpectedMapping(Base):
+    """Khwahish's extract_repro output -> sandbox.normalize_claim -> Kaushha's real claim_to_job and
+    runner.compare. Only Docker is replaced: launcher.run_poc is a stand-in that compares a hand-built
+    observed crash, exactly as runner.execute does after a crash."""
+
+    def through_sandbox(self, report, observed):
+        claim = extract_repro(report, [])
+        self.assertTrue(claim["sandbox_ready"])
+        seen = {}
+
+        def fake_run_poc(workspace, claim, ref=None):
+            job, skipped = launcher.claim_to_job(claim)            # real
+            seen["expected"] = job["expected"]
+            matches = runner.compare(job["expected"], observed)    # real
+            ok = bool(matches) and all(matches.values())
+            return {"status": "REPRODUCED" if ok else "CRASH_MISMATCH", "observed": observed,
+                    "matches": matches, "steps": [], "skipped": skipped, "notes": ""}
+        with mock.patch.object(launcher, "docker_available", return_value=True), \
+             mock.patch.object(launcher, "run_poc", side_effect=fake_run_poc):
+            res = sandbox.run_poc("WS", claim)
+        return res, seen["expected"], claim
+
+    def test_extractor_speaks_runner_terms_and_old_shape_still_maps(self):
+        claim = extract_repro(ASAN_REPORT, [])
+        self.assertEqual(claim["expected"]["frames"], ["buf_append", "on_ping", "dispatch_packet"])
+        self.assertEqual(claim["expected"]["crash_in"], "lib/buf.c")
+        self.assertEqual(sandbox.normalize_expected(claim["expected"]), claim["expected"])   # no-op on the new shape
+        observed = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                    "frames": ["buf_append", "on_ping", "dispatch_packet", "main"], "crash_in": "lib/buf.c"}
+        # the extractor's earlier shape (frame objects, crash_in = function) made a match look like a mismatch;
+        # the defensive mapping still turns it into runner terms
+        old = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+               "frames": [{"function": "buf_append", "file": "lib/buf.c", "line": 42},
+                          {"function": "main", "file": "src/pktcat.c", "line": 57}], "crash_in": "buf_append"}
+        self.assertFalse(runner.compare(old, observed)["crash_in"])
+        fixed = runner.compare(sandbox.normalize_expected(old), observed)
+        self.assertTrue(fixed["frames"] and fixed["crash_in"])
+
+    def test_matching_crash_is_reproduced(self):
+        observed = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                    "frames": ["buf_append", "on_ping", "dispatch_packet", "main"], "crash_in": "lib/buf.c",
+                    "exit_code": 1, "step": 0}
+        res, expected, _ = self.through_sandbox(ASAN_REPORT, observed)
+        self.assertEqual(expected["frames"], ["buf_append", "on_ping", "dispatch_packet"])   # main dropped
+        self.assertEqual(expected["crash_in"], "lib/buf.c")
+        self.assertEqual(res.matches, {"sanitizer": True, "error": True, "frames": True, "crash_in": True})
+        self.assertEqual((res.status, res.raw_status), (sandbox.REPRODUCED, "REPRODUCED"))
+
+    def test_crash_in_a_different_function_is_not_reproduced(self):
+        observed = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                    "frames": ["parse_header", "main"], "crash_in": "lib/parse.c", "exit_code": 1, "step": 0}
+        res, _, _ = self.through_sandbox(ASAN_REPORT, observed)
+        self.assertEqual(res.matches["frames"], False)                              # shared `main` no longer counts
+        self.assertEqual(res.matches["crash_in"], False)
+        self.assertEqual((res.status, res.raw_status), (sandbox.NOT_REPRODUCED, "CRASH_MISMATCH"))
+        self.assertEqual(ag.classify("run_poc", res.to_result()), ag.INCONCLUSIVE)    # never accuses
+
+    def test_crash_in_without_a_known_file_is_dropped(self):
+        claim = extract_repro(UNSYMBOLIZED_REPORT, [])
+        self.assertIsNone(claim["expected"]["crash_in"])                              # no file in the trace
+        self.assertEqual(claim["expected"]["frames"], ["buf_append", "on_ping"])
+        same = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                "frames": ["buf_append", "on_ping", "main"], "crash_in": "lib/buf.c", "exit_code": 1, "step": 0}
+        res, expected, _ = self.through_sandbox(UNSYMBOLIZED_REPORT, same)
+        self.assertNotIn("crash_in", expected)                                       # dropped, not guessed
+        self.assertEqual(expected["frames"], ["buf_append", "on_ping"])
+        self.assertEqual(set(res.matches), {"sanitizer", "error", "frames"})       # decided by the other fields
+        self.assertEqual(res.status, sandbox.REPRODUCED)
+        other = dict(same, error="stack-buffer-overflow")
+        res, _, _ = self.through_sandbox(UNSYMBOLIZED_REPORT, other)
+        self.assertEqual((res.status, res.matches["error"]), (sandbox.NOT_REPRODUCED, False))
+
+    def test_unsymbolized_trace_sharing_only_main_is_not_reproduced(self):
+        # (a) the report's trace has no files; its only frame in common with the real crash is `main`
+        report = UNSYMBOLIZED_REPORT.replace(
+            "    #1 0x55d2a4 in on_ping (/opt/pktbuf/pktcat+0x4f3b2)\n",
+            "    #1 0x55d2a4 in main (/opt/pktbuf/pktcat+0x4f3b2)\n")
+        claim = extract_repro(report, [])
+        self.assertEqual(claim["expected"]["frames"], ["buf_append"])                 # extractor drops main too
+        observed = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                    "frames": ["parse_header", "main"], "crash_in": "lib/parse.c", "exit_code": 1, "step": 0}
+        unmapped = dict(claim["expected"], frames=["buf_append", "main"])
+        unmapped.pop("crash_in")
+        self.assertTrue(runner.compare(launcher.claim_to_job(dict(claim, expected=unmapped))[0]["expected"],
+                                       observed)["frames"])                       # with main kept it would "match"
+        res, expected, _ = self.through_sandbox(report, observed)
+        self.assertEqual(expected["frames"], ["buf_append"])
+        self.assertNotIn("crash_in", expected)
+        self.assertEqual(res.matches["frames"], False)
+        self.assertNotEqual(res.status, sandbox.REPRODUCED)
+        self.assertEqual((res.status, res.raw_status), (sandbox.NOT_REPRODUCED, "CRASH_MISMATCH"))
+
+    def test_only_generic_frames_is_not_localized(self):
+        # (b) the trace names only main and _start: frames omitted, no crash_in, so a launcher REPRODUCED
+        # (sanitizer and error matched) must not become REPRODUCED evidence
+        report = """# Heap buffer overflow
+
+## Steps to reproduce
+
+```sh
+$ ./pktcat poc/ping.bin
+```
+
+```
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000018
+    #0 0x55d4c0 in main (/opt/pktbuf/pktcat+0x4f4c0)
+    #1 0x55d4d0 in _start (/opt/pktbuf/pktcat+0x4f4d0)
+```
+"""
+        claim = extract_repro(report, [])
+        self.assertEqual(claim["expected"]["frames"], [])                             # nothing specific left ...
+        self.assertIsNone(claim["expected"]["crash_in"])
+        # ... so on its own the runner would compare sanitizer and error only, and any heap overflow "matches"
+        self.assertEqual(set(runner.compare(launcher.claim_to_job(claim)[0]["expected"],
+                                            {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                                             "frames": ["parse_header"], "crash_in": "lib/parse.c"})),
+                         {"sanitizer", "error"})
+        observed = {"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
+                    "frames": ["parse_header", "main"], "crash_in": "lib/parse.c", "exit_code": 1, "step": 0}
+        res, expected, _ = self.through_sandbox(report, observed)
+        self.assertNotIn("frames", expected)                                           # omitted, not []
+        self.assertNotIn("crash_in", expected)
+        self.assertEqual(res.raw_status, "REPRODUCED")                                 # the launcher said REPRODUCED ...
+        self.assertEqual(res.status, sandbox.NOT_REPRODUCED)                           # ... but it is not evidence
+        self.assertTrue(res.note.startswith(sandbox.NOT_LOCALIZED_NOTE))
+        self.assertEqual(ag.classify("run_poc", res.to_result()), ag.INCONCLUSIVE)      # never accuses
+
+    def test_normalize_expected_rules(self):
+        n = sandbox.normalize_expected
+        e = {"sanitizer": "AddressSanitizer",
+             "frames": [{"function": "a", "file": "./lib/a.c"}, {"function": None, "file": "x.c"}, {"file": "y.c"},
+                        "b", {"function": "a", "file": "lib/other.c"}, {"function": "c", "file": None}],
+             "crash_in": "a"}
+        out = n(e)
+        self.assertEqual(out["frames"], ["a", "b", "a", "c"])                         # order kept, no-name entries skipped
+        self.assertEqual(out["crash_in"], "lib/a.c")                                  # first frame with that function
+        self.assertEqual(n(dict(e, crash_in="c")).get("crash_in", "DROPPED"), "DROPPED")
+        self.assertEqual(n(dict(e, crash_in="zzz")).get("crash_in", "DROPPED"), "DROPPED")
+        self.assertEqual(n(dict(e, crash_in="lib/buf.c"))["crash_in"], "lib/buf.c")  # already a path: kept
+        self.assertEqual(n({"error": "x"}), {"error": "x"})                         # nothing to map
+        self.assertIsNot(out, e)
+        self.assertIsInstance(e["frames"][0], dict)                                   # input not mutated
+        self.assertEqual(sandbox.normalize_claim({"commands": []}), {"commands": []})
+        g = n({"frames": [{"function": "main"}, "_start", "start", "__libc_start_main", "__asan_report_store8",
+                          "__interceptor_memcpy", "__sanitizer_print_stack_trace", "memcpy", "buf_append"]})
+        self.assertEqual(g["frames"], ["buf_append"])                                 # generic frames dropped
+        self.assertNotIn("frames", n({"frames": ["main", "_start"]}))               # nothing left: omitted, not []
+        self.assertFalse(sandbox.localized(n({"frames": ["main"], "crash_in": "main"})))
+        self.assertTrue(sandbox.localized(n({"frames": ["buf_append"]})))
+        self.assertTrue(sandbox.localized(n({"crash_in": "lib/buf.c"})))
 
 
 class AutoClient(ScriptedClient):
