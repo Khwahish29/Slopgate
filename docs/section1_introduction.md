@@ -1,7 +1,5 @@
 # 1. Introduction
 
-<!-- DRAFT (Khwahish). Numbers marked [TBD] come from the Step 5 runs; do not fill them from D0 alone. -->
-
 Open-source maintainers now receive vulnerability reports written, in whole or in part, by language models. Many
 of these reports are fluent, well formatted and wrong: they name functions that do not exist, cite files and line
 numbers that do not match the tree, or claim versions that were never released. Each one still costs a maintainer
@@ -35,8 +33,20 @@ its tool calls.
   (Section 3).
 - A baseline ladder, B0 to B3, that isolates what reading, grounding, planning and model calls each contribute
   (Section 3).
-- Results: [TBD: headline accuracy / false-HALLUCINATED rate of the agent vs. the best baseline on D1 and D2,
-  tool calls and cost per report] (Section 4), plus failure analysis (Section 5).
+- Results (Section 4) and failure analysis (Section 5). Without any model calls, careful reading plus one round
+  of grounding is already strong: on D1, D3 and D4 together (228 reports, 116 of them real), the single-pass rule
+  baseline B1 is right on 227 and wrongly closes 1 real report; the fixed pipeline B3 is right on 227 and closes
+  none. Both need about 6 to 8 tool calls and under 50 ms per report. A grep baseline (B0) is right on only 71%
+  and still closes 4 real reports.
+- How much the parser matters. With the original regex definition scanner, the same B1 wrongly closes 25% of the
+  real reports in D1, all of them in one fixture written in curl's style (return type on its own line), where real
+  functions look undefined. A tree-sitter parser removes all of them. A verdict can only be as good as the facts
+  it is built on.
+- Robustness. Injected instructions (D4) change no rule-based verdict, and the one remaining B1 error is a real
+  report with a misstated version, which the skeptic pass recovers through git history.
+
+All numbers above are offline runs (`./run_all.sh`, `SLOPGATE_PARSER=treesitter`, regex run for the comparison).
+The LLM agent and the D2 curl pilot are reported in Section 4.
 
 The rest of the report is organized as follows. Section 2 describes the system, Section 3 the data and evaluation
 setup, Section 4 results, Section 5 failure analysis, Section 6 limitations and future work, and Section 7 team
