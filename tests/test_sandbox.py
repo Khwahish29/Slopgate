@@ -132,7 +132,9 @@ class Execute(unittest.TestCase):
     @unittest.skipUnless(HAVE_ASAN, "gcc with AddressSanitizer not available")
     def test_asan_reproduced_and_mismatch(self):
         r = repo()
-        steps = [{"argv": ["./p"]}, {"argv": ["./p", "x"]}]
+        # ASan symbolization on macOS (atos) can take longer than the 10 s default step timeout;
+        # this test is about crash parsing, not speed
+        steps = [{"argv": ["./p"], "timeout_s": 60}, {"argv": ["./p", "x"], "timeout_s": 60}]
         ok = runner.execute(job(r, steps=steps, expected={"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
                                                            "frames": ["buf_reserve"], "crash_in": "p.c"}))
         self.assertEqual(ok["status"], "REPRODUCED")
