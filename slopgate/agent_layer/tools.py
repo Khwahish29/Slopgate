@@ -40,8 +40,10 @@ class Workspace:
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def git(self, *args):
+        # errors="replace": real histories (curl's, for one) contain non-UTF-8 bytes in names and diffs;
+        # a strict decode turned every history search there into an INCONCLUSIVE crash.
         return subprocess.run(["git", "-C", self.repo, *args], capture_output=True,
-                              text=True, timeout=GIT_TIMEOUT)
+                              text=True, errors="replace", timeout=GIT_TIMEOUT)
 
     def tags(self):
         if not self.is_git:
