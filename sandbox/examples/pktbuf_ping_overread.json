@@ -1,0 +1,12 @@
+{
+  "build": ["gcc", "-fsanitize=address", "-g", "-O0", "-o", "pktd",
+            "src/pktd.c", "lib/buf.c", "lib/tlv.c", "lib/dispatch.c"],
+  "steps": [
+    {"argv": ["sh", "-c", "printf '\\000\\001\\377\\377AA' | ./pktd"], "timeout_s": 60}
+  ],
+  "expected": {
+    "sanitizer": "AddressSanitizer",
+    "error": "heap-buffer-overflow",
+    "frames": ["on_ping"]
+  }
+}
