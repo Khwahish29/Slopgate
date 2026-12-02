@@ -482,11 +482,13 @@ SlopGate is designed to improve evidence-based analysis, not replace comprehensi
 
 Developed collaboratively by a five-member team for the CSE 598 Agentic AI Project.
 
-- Prakruti Dangi
-- Kaushha Trivedi
-- Khwahish Patel
-- Meet Patel
-- Krish Shah
+| Student | GitHub username | Specific contributions | Supporting evidence |
+|---|---|---|---|
+| Prakruti Dangi | [prakrutidangi-web](https://github.com/prakrutidangi-web) | Agent loop: LLM planner with a 10-tool-call budget and LLM-call/cost caps, code-owned evidence ledger, forced symbol–path association checks, cited rationale re-checked in `finalize()`, sanitized untrusted report text, rate-limit backoff and per-report JSON traces. Version safety: claimed tags resolved before planning, wrong-version evidence cannot accuse, two agent bug fixes. Sandbox integration for the REPRODUCIBLE path (off by default). Evaluation tooling: error analysis and the resumable `run_all.sh`. Agent-side sandbox interface work with Kaushha and Khwahish, and D0 regression checks after every change. | Commit [5154f62](https://github.com/Khwahish29/Slopgate/commit/5154f62); PR [#10](https://github.com/Khwahish29/Slopgate/pull/10) (commits [921ce25](https://github.com/Khwahish29/Slopgate/commit/921ce25), [d7b9cba](https://github.com/Khwahish29/Slopgate/commit/d7b9cba)); files: [agent.py](https://github.com/Khwahish29/Slopgate/blob/main/slopgate/agent_layer/agent.py), [sandbox.py](https://github.com/Khwahish29/Slopgate/blob/main/slopgate/agent_layer/sandbox.py), [error_analysis.py](https://github.com/Khwahish29/Slopgate/blob/main/slopgate/evaluation/error_analysis.py), [run_all.sh](https://github.com/Khwahish29/Slopgate/blob/main/run_all.sh); tests: [test_agent.py](https://github.com/Khwahish29/Slopgate/blob/main/tests/test_agent.py), [test_agent_version_safety.py](https://github.com/Khwahish29/Slopgate/blob/main/tests/test_agent_version_safety.py), [test_sandbox_integration.py](https://github.com/Khwahish29/Slopgate/blob/main/tests/test_sandbox_integration.py), [test_error_analysis.py](https://github.com/Khwahish29/Slopgate/blob/main/tests/test_error_analysis.py). Details: [docs/team_contributions.md](https://github.com/Khwahish29/Slopgate/blob/main/docs/team_contributions.md#prakruti-dangi-final-milestone) |
+| Kaushha Trivedi | _to be completed by Kaushha Trivedi_ | _to be completed by Kaushha Trivedi_ | _to be completed by Kaushha Trivedi_ |
+| Khwahish Patel | _to be completed by Khwahish Patel_ | _to be completed by Khwahish Patel_ | _to be completed by Khwahish Patel_ |
+| Meet Patel | _to be completed by Meet Patel_ | _to be completed by Meet Patel_ | _to be completed by Meet Patel_ |
+| Krish Shah | _to be completed by Krish Shah_ | _to be completed by Krish Shah_ | _to be completed by Krish Shah_ |
 
 ## License
 
