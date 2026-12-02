@@ -912,7 +912,7 @@ class Agent(System):
                 step["skipped"] = "no runnable repro claim (or extractor not installed)"
             else:
                 res = sandbox.run_poc(ws, dict(repro, ref=ref))
-                step.update(status=res.status, note=res.note)
+                step.update(status=res.status, raw_status=res.raw_status, note=res.note)
                 if res.status != sandbox.SKIPPED:
                     args = {"command": res.command[:MAX_VALUE_CHARS]}
                     if ref:
