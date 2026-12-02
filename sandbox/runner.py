@@ -35,6 +35,7 @@ import tempfile
 
 ALLOWED = {"make", "gcc", "cc", "clang", "g++", "c++", "sh", "bash", "valgrind", "python3", "cmake", "ctest", "xxd", "head", "printf", "echo", "cat", "true"}
 DEFAULT_LIMITS = {"cpu_s": 20, "mem_mb": 1024, "out_kb": 64, "file_mb": 64, "step_timeout_s": 10, "build_timeout_s": 120}
+SHELLS = {"sh", "bash", "dash"}
 SIGNALS = {signal.SIGSEGV: "SIGSEGV", signal.SIGABRT: "SIGABRT", signal.SIGFPE: "SIGFPE",
            signal.SIGBUS: "SIGBUS", signal.SIGILL: "SIGILL"}
 ASAN = re.compile(r"ERROR: (AddressSanitizer|LeakSanitizer|MemorySanitizer|UndefinedBehaviorSanitizer|ThreadSanitizer): ([A-Za-z0-9_-]+)")
@@ -117,6 +118,13 @@ def run(argv, cwd, stdin, timeout_s, limits, env=None):
     code = p.returncode
     if code is not None and code < 0:
         sig = SIGNALS.get(signal.Signals(-code), signal.Signals(-code).name)
+    elif code is not None and code > 128 and os.path.basename(argv[0]) in SHELLS and not timed_out:
+        # "sh -c 'make && ./poc'": the shell reports a crashed child as exit 128+N instead of dying
+        # of signal N itself, so a plain segfault would otherwise read as a clean exit
+        try:
+            sig = SIGNALS.get(signal.Signals(code - 128))
+        except ValueError:
+            sig = None
     return {"argv": argv, "exit_code": code, "signal": sig, "timed_out": timed_out,
             "stdout": clip(out.decode("utf-8", "replace"), limits["out_kb"]),
             "stderr": clip(err.decode("utf-8", "replace"), limits["out_kb"])}

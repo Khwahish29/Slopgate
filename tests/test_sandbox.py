@@ -154,6 +154,17 @@ class Execute(unittest.TestCase):
         res = runner.execute(job(r, build=["gcc", "-o", "p", "p.c"], steps=[{"argv": ["./p"], "timeout_s": 1}]))
         self.assertEqual(res["status"], "TIMEOUT")
 
+    def test_segfault_behind_a_shell_command_is_still_a_crash(self):
+        r = repo(**{"p.c": "int main(){ int *p=0; return *p; }"})
+        res = runner.execute(job(r, build=["gcc", "-O0", "-o", "p", "p.c"],
+                                 steps=[{"argv": ["sh", "-c", "echo start && ./p"]}], expected={"signal": "SIGSEGV"}))
+        self.assertEqual((res["status"], res["observed"]["signal"]), ("REPRODUCED", "SIGSEGV"))
+
+    def test_ordinary_shell_exit_codes_are_not_crashes(self):
+        r = repo(**{"p.c": "int main(){ return 0; }"})
+        res = runner.execute(job(r, build=["gcc", "-o", "p", "p.c"], steps=[{"argv": ["sh", "-c", "./p && exit 3"]}]))
+        self.assertEqual(res["status"], "NOT_REPRODUCED")
+
     def test_segfault_without_sanitizer(self):
         r = repo(**{"p.c": "int main(){ int *p=0; return *p; }"})
         res = runner.execute(job(r, build=["gcc", "-O0", "-o", "p", "p.c"], steps=[{"argv": ["./p"]}], expected={"signal": "SIGSEGV"}))
