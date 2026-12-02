@@ -15,7 +15,9 @@ Output (a plain dict, JSON-serialisable):
     code           [{lang, code, kind}]          fenced blocks; kind = shell | source | trace | data
     inputs         [{kind, value, span}]         urls, sizes/lengths, files, hex/byte strings
     build          {flags, configure}            -fsanitize=..., ./configure / cmake options
-    expected       {sanitizer, error, signal, frames, crash_in, span}
+    expected       {sanitizer, error, signal, frames, crash_in}   the sandbox contract (see _expected):
+                   frames = function names, crash_in = file of the first bug frame
+    trace          {frames: [{function, file, line}], crash_function, reported_signal, span}  as reported
     target         {symbol, path, line}          the load-bearing claims the repro is about
     consistency    {frames_mention_target, crash_in_target, notes}
     sandbox_ready  bool: at least one command or source block, and an expected outcome to compare
@@ -114,6 +116,15 @@ def _classify_block(lang, body):
     return "data"
 
 
+def _guess_lang(body):
+    """Language of an unlabeled source block, so the sandbox can name the file (it drops blocks it cannot)."""
+    if re.search(r"#include\s*[<\"]|\bint\s+main\s*\(|\bvoid\s+\w+\s*\(|->|\bsizeof\b", body):
+        return "cpp" if re.search(r"#include\s*<(?:iostream|vector|string|memory)>|\bstd::", body) else "c"
+    if re.search(r"^\s*(?:def|import|from)\s+\w+", body, re.M):
+        return "python"
+    return None
+
+
 def _commands_from(body, kind):
     cmds = []
     lines = body.splitlines()
@@ -138,33 +149,67 @@ def _commands_from(body, kind):
     return cmds
 
 
+# Report spellings -> the names the sandbox runner observes (sandbox/runner.py ASAN regex).
+SANITIZER_CANON = {"asan": "AddressSanitizer", "addresssanitizer": "AddressSanitizer",
+                   "ubsan": "UndefinedBehaviorSanitizer", "undefinedbehaviorsanitizer": "UndefinedBehaviorSanitizer",
+                   "msan": "MemorySanitizer", "memorysanitizer": "MemorySanitizer",
+                   "tsan": "ThreadSanitizer", "threadsanitizer": "ThreadSanitizer",
+                   "leaksanitizer": "LeakSanitizer", "valgrind": "Valgrind"}
+SIGNAL_CANON = {"segmentation fault": "SIGSEGV", "abort": "SIGABRT", "aborted": "SIGABRT"}
+# Frames the runner never reports (sanitizer runtime, libc, process start-up): leaving them in `expected`
+# would make a faithful report fail to match.
+NON_BUG_FRAMES = {"memcpy", "memmove", "memset", "strcpy", "strncpy", "strlen", "strcat", "malloc", "free",
+                  "realloc", "calloc", "main", "_start", "start", "__libc_start_main", "__libc_start_call_main"}
+
+
+def _is_bug_frame(name):
+    return not name.startswith(("__", "_sanitizer", "interceptor")) and name not in NON_BUG_FRAMES
+
+
 def _expected(text):
-    exp = {"sanitizer": None, "error": None, "signal": None, "frames": [], "crash_in": None, "span": None}
+    """-> (expected, trace).
+
+    `expected` is the sandbox contract, field by field what sandbox/runner.py compares:
+        sanitizer  canonical name (AddressSanitizer, not ASan)
+        error      lower-case error kind (heap-buffer-overflow)
+        signal     only when no sanitizer is named: under ASan the process exits with an error code, not a
+                   signal, so a reported "SIGABRT" would make a faithful crash fail to match
+        frames     function NAMES of the crash stack, sanitizer/libc/start-up frames removed (the runner
+                   matches if any of them appears in the observed stack)
+        crash_in   the FILE of the first bug frame (the runner reports where it crashed as a path), or None
+    `trace` keeps what the report said in full: frames with file and line, the crashing function, the signal
+    as reported, and the error line (span). The consistency checks and the demo read `trace`.
+    """
+    exp = {"sanitizer": None, "error": None, "signal": None, "frames": [], "crash_in": None}
+    trace = {"frames": [], "crash_function": None, "reported_signal": None, "span": None}
     m = SANITIZER_RE.search(text)
     if m:
-        exp["sanitizer"] = m.group(1)
+        exp["sanitizer"] = SANITIZER_CANON.get(m.group(1).lower(), m.group(1))
     m = ERROR_RE.search(text)
     if m:
         exp["error"] = m.group(1).lower()
         ln_start = text.rfind("\n", 0, m.start()) + 1
         ln_end = text.find("\n", m.end())
-        exp["span"] = text[ln_start:ln_end if ln_end >= 0 else len(text)].strip()
+        trace["span"] = text[ln_start:ln_end if ln_end >= 0 else len(text)].strip()
     m = SIGNAL_RE.search(text)
     if m:
-        exp["signal"] = m.group(1)
+        sig = m.group(1)
+        sig = SIGNAL_CANON.get(sig.lower(), sig.upper())
+        trace["reported_signal"] = sig
+        if not exp["sanitizer"]:
+            exp["signal"] = sig
     for f in FRAME_RE.finditer(text):
-        exp["frames"].append({"function": f.group(1), "file": f.group(2),
-                              "line": int(f.group(3)) if f.group(3) else None})
-    if not exp["frames"] and exp["span"]:
-        for f in INLINE_FRAME_RE.finditer(exp["span"]):
-            exp["frames"].append({"function": f.group(1), "file": f.group(2), "line": int(f.group(3))})
-    skip = {"__interceptor_memcpy", "__asan_memcpy", "memcpy", "strcpy", "memmove", "strlen", "__libc_start_main",
-            "_start", "main", "__interceptor_strcpy", "__interceptor_strlen", "malloc", "free", "realloc"}
-    for f in exp["frames"]:
-        if f["function"] not in skip and not f["function"].startswith(("__asan", "__interceptor", "__sanitizer")):
-            exp["crash_in"] = f["function"]
-            break
-    return exp
+        trace["frames"].append({"function": f.group(1), "file": f.group(2),
+                                "line": int(f.group(3)) if f.group(3) else None})
+    if not trace["frames"] and trace["span"]:
+        for f in INLINE_FRAME_RE.finditer(trace["span"]):
+            trace["frames"].append({"function": f.group(1), "file": f.group(2), "line": int(f.group(3))})
+    bug = [f for f in trace["frames"] if _is_bug_frame(f["function"])]
+    exp["frames"] = list(dict.fromkeys(f["function"] for f in bug))
+    if bug:
+        trace["crash_function"] = bug[0]["function"]
+        exp["crash_in"] = bug[0]["file"]
+    return exp, trace
 
 
 def _target(claims):
@@ -196,6 +241,8 @@ def extract_repro(text, claims=None):
     for m in FENCE.finditer(text):
         lang, body = m.group(1), m.group(2)
         kind = _classify_block(lang, body)
+        if kind == "source" and not lang:
+            lang = _guess_lang(body)
         code.append({"lang": lang or None, "code": body, "kind": kind})
         if kind == "shell":
             for c in _commands_from(body, kind):
@@ -225,15 +272,15 @@ def extract_repro(text, claims=None):
     flags = sorted(set(re.findall(r"-fsanitize=[\w,-]+|-g\b|-O[0-3sz]\b|-fno-omit-frame-pointer", text)))
     configure = [c["cmd"] for c in commands if c["program"] in ("./configure", "cmake", "meson")]
 
-    expected = _expected(text)
+    expected, trace = _expected(text)
     target = _target(claims)
     notes = []
-    names = [f["function"] for f in expected["frames"]]
+    names = [f["function"] for f in trace["frames"]]
     frames_mention = bool(target["symbol"]) and target["symbol"] in names
-    crash_in_target = bool(target["symbol"]) and expected["crash_in"] == target["symbol"]
+    crash_in_target = bool(target["symbol"]) and trace["crash_function"] == target["symbol"]
     if names and target["symbol"] and not frames_mention:
         notes.append("stack trace never mentions the claimed function '%s'" % target["symbol"])
-    for f in expected["frames"]:
+    for f in trace["frames"]:
         if f["function"] == target["symbol"] and f["file"] and target["path"] and \
                 not f["file"].endswith(target["path"]) and not target["path"].endswith(f["file"]):
             notes.append("trace puts '%s' in %s, the report claims %s" % (f["function"], f["file"], target["path"]))
@@ -243,9 +290,10 @@ def extract_repro(text, claims=None):
 
     has_repro = bool(steps or commands or code or expected["error"] or expected["signal"])
     runnable = bool(commands or any(c["kind"] == "source" for c in code))
-    has_oracle = bool(expected["error"] or expected["signal"] or expected["crash_in"])
+    has_oracle = bool(expected["error"] or expected["signal"] or expected["frames"])
     return {"has_repro": has_repro, "steps": steps, "commands": commands, "code": code, "inputs": inputs,
-            "build": {"flags": flags, "configure": configure}, "expected": expected, "target": target,
+            "build": {"flags": flags, "configure": configure}, "expected": expected, "trace": trace,
+            "target": target,
             "consistency": {"frames_mention_target": frames_mention, "crash_in_target": crash_in_target,
                             "notes": notes},
             "sandbox_ready": runnable and has_oracle}

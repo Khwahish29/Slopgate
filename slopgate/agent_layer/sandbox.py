@@ -61,9 +61,9 @@ TAIL_CHARS = 2000
 LAUNCHER_MODULE = "sandbox.launcher"                      # Kaushha (merged on main)
 EXTRACTOR_MODULE = "slopgate.agent_layer.repro_extract"   # Khwahish
 EXTRACTOR_FN = "extract_repro"
-# TODO(Khwahish): once repro_extract.py is on main, confirm extract_repro(text, claims) returns a dict (or a
-# list of dicts) with "sandbox_ready", "commands" [{cmd, risky}], "code" [{kind, lang, code}] and "expected"
-# {sanitizer, error, signal, frames, crash_in}, the shape sandbox.launcher.claim_to_job reads.
+# extract_repro(text, claims) returns one dict with "sandbox_ready", "commands" [{cmd, risky}], "code"
+# [{kind, lang, code}] and "expected" {sanitizer, error, signal, frames, crash_in} in the runner's own terms
+# (frames = function names, crash_in = file). Checked end to end in tests/test_repro_sandbox_contract.py.
 
 
 @dataclass

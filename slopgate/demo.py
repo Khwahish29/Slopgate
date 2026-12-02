@@ -116,10 +116,10 @@ def show(out, res, report_path, title=None, skeptic=None, repro=None):
             _w(out, "  step: %s" % _short(s["text"], 100))
         for c in repro["commands"][:4]:
             _w(out, "  cmd:  %s%s" % (_short(c["cmd"], 90), "  RISKY %s" % c["risky"] if c["risky"] else ""))
-        e = repro["expected"]
-        if any(e.get(k) for k in ("sanitizer", "error", "signal", "crash_in")):
-            _w(out, "  expected: %s %s %s crash_in=%s" % (e["sanitizer"] or "", e["error"] or "", e["signal"] or "",
-                                                       e["crash_in"]))
+        e, t = repro["expected"], repro.get("trace", {})
+        if any(e.get(k) for k in ("sanitizer", "error", "signal", "frames")):
+            _w(out, "  expected: %s %s %s crash in %s (%s)" % (e["sanitizer"] or "", e["error"] or "",
+                                                            e["signal"] or "", t.get("crash_function"), e["crash_in"]))
         for n in repro["consistency"]["notes"]:
             _w(out, "  note: %s" % n)
     _w(out)
