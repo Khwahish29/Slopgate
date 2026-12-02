@@ -51,6 +51,30 @@ class Parse(unittest.TestCase):
         self.assertEqual((o["sanitizer"], o["error"], o["frames"], o["crash_in"]),
                          ("AddressSanitizer", "heap-buffer-overflow", ["buf_reserve", "main"], "lib/buf.c"))
 
+    def test_only_the_crash_stack_counts(self):
+        # trimmed from a real run of sandbox/examples/pktbuf_ping_overread.json in the container
+        err = ("==20==ERROR: AddressSanitizer: heap-buffer-overflow on address 0xffff99803900\n"
+               "READ of size 65535 at 0xffff99803900 thread T0\n"
+               "    #0 0xffff9bc49020 in __interceptor_memcpy ../../../../src/libsanitizer/sanitizer_common/x.inc:827\n"
+               "    #1 0xaaaac1dd17b4 in buf_append lib/buf.c:33\n"
+               "    #2 0xaaaac1dd1ec8 in on_ping lib/dispatch.c:8\n"
+               "    #3 0xaaaac1dd12f0 in main src/pktd.c:17\n"
+               "    #4 0xffff9ba77740 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58\n"
+               "    #5 0xaaaac1dd10ac in _start (/work/job-x/src/pktd+0x10ac)\n\n"
+               "allocated by thread T0 here:\n"
+               "    #0 0xffff9bcab734 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:69\n"
+               "    #1 0xaaaac1dd14d4 in buf_init lib/buf.c:8\n"
+               "    #2 0xaaaac1dd1264 in main src/pktd.c:11\n")
+        o = runner.parse_crash(self.res(err))
+        self.assertEqual((o["frames"], o["crash_in"]), (["buf_append", "on_ping", "main"], "lib/buf.c"))
+        # a report blaming the allocation site must not match
+        self.assertFalse(runner.compare({"frames": ["buf_init"]}, o)["frames"])
+
+    def test_macos_start_frame_is_dropped(self):
+        err = ("==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1\n"
+               "    #0 0x1 in f p.c:3\n    #1 0x2 in main p.c:9\n    #2 0x3 in start+0x1b4c (dyld:arm64e+0xfc4)\n")
+        self.assertEqual(runner.parse_crash(self.res(err))["frames"], ["f", "main"])
+
     def test_signal_only(self):
         self.assertEqual(runner.parse_crash(self.res("", "SIGSEGV"))["signal"], "SIGSEGV")
 
@@ -132,7 +156,9 @@ class Execute(unittest.TestCase):
     @unittest.skipUnless(HAVE_ASAN, "gcc with AddressSanitizer not available")
     def test_asan_reproduced_and_mismatch(self):
         r = repo()
-        steps = [{"argv": ["./p"]}, {"argv": ["./p", "x"]}]
+        # ASan symbolization on macOS (atos) can take longer than the 10 s default step timeout;
+        # this test is about crash parsing, not speed
+        steps = [{"argv": ["./p"], "timeout_s": 60}, {"argv": ["./p", "x"], "timeout_s": 60}]
         ok = runner.execute(job(r, steps=steps, expected={"sanitizer": "AddressSanitizer", "error": "heap-buffer-overflow",
                                                            "frames": ["buf_reserve"], "crash_in": "p.c"}))
         self.assertEqual(ok["status"], "REPRODUCED")
@@ -157,6 +183,8 @@ class Launcher(unittest.TestCase):
         for needle in ("--network none", "--read-only", "--cap-drop ALL", "no-new-privileges", "--pids-limit", "--memory",
                        "--user 10001:10001", "/tmp/r:/repo:ro", "--rm"):
             self.assertIn(needle, flags)
+        # the scratch tmpfs must belong to the sandbox user, or the runner cannot create its job directory
+        self.assertIn("uid=10001,gid=10001", flags)
         self.assertEqual(a[-1], launcher.IMAGE)
 
     def test_unavailable_docker_is_not_a_verdict(self):

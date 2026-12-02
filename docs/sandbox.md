@@ -45,6 +45,7 @@ The container runs with no network, read-only root filesystem, a 256 MB writable
 ```
 make sandbox-image                                  # docker build -t slopgate-sandbox sandbox/
 python -m sandbox.launcher --repo ./checkout --job job.json
+python -m sandbox.launcher --repo corpus/fixtures/pktbuf/head --job sandbox/examples/pktbuf_ping_overread.json   # worked example, gives REPRODUCED
 ```
 
 ```python
@@ -54,4 +55,4 @@ result = run_job(job, repo_path="corpus/fixtures/pktbuf")
 
 ## Verified, and not
 
-The runner is tested against real `gcc` (AddressSanitizer crash, plain SIGSEGV, build failure, timeout, clean run, path refusal, scratch cleanup). The launcher is tested with Docker mocked, including the exact isolation flags. **The Docker image itself has not been built or run end to end** where this was written (no Docker daemon); run `make sandbox-image` and one job on a machine with Docker before relying on it. Valgrind output is parsed but only lightly tested.
+The runner is tested against real `gcc` (AddressSanitizer crash, plain SIGSEGV, build failure, timeout, clean run, path refusal, scratch cleanup). The launcher is tested with Docker mocked, including the exact isolation flags. The image has been built and run end to end once, on macOS with Docker Desktop: `sandbox/examples/pktbuf_ping_overread.json` (the `on_ping` over-read in the pktbuf fixture) gives `REPRODUCED` with AddressSanitizer `heap-buffer-overflow` through `buf_append` <- `on_ping`. That first run found that the `/work` tmpfs was root-owned and the non-root runner could not write to it; the launcher now mounts it as uid 10001. Not yet run on a Linux Docker host. Valgrind output is parsed but only lightly tested.

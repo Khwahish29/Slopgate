@@ -38,7 +38,8 @@ def docker_argv(repo_path, image=IMAGE, mem_mb=1024, cpus=1.0, pids=256, tmpfs_m
     return [docker, "run", "--rm", "-i",
             "--network", "none",
             "--read-only",
-            "--tmpfs", "/work:rw,exec,nosuid,nodev,size=%dm" % tmpfs_mb,
+            # the tmpfs replaces the image's /work and is root-owned unless told otherwise
+            "--tmpfs", "/work:rw,exec,nosuid,nodev,size=%dm,uid=10001,gid=10001,mode=0700" % tmpfs_mb,
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--pids-limit", str(pids),
