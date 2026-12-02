@@ -247,135 +247,203 @@ PAGE = r"""<!DOCTYPE html>
    red/yellow/blue pass colour-blind separation. Yellow is below 3:1 on the light surface, so every
    chart also has a legend, value labels and a table. Grey slots are neutral on purpose. */
 :root {
-  --bg: #f4f5f7; --panel: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #6b6a66; --line: #e1e0dc;
-  --hover: #f0efec; --accent: #2a78d6; --accent-soft: #e4eefb; --on-accent: #ffffff;
+  --bg: #f3f4f7; --panel: #ffffff; --ink: #0f172a; --ink-2: #4b5563; --muted: #6b7280; --line: #e5e7eb;
+  --hover: #f5f7fb; --accent: #2a78d6; --accent-soft: #e8f1fc; --on-accent: #ffffff;
+  --hero-1: #0f1b33; --hero-2: #1d3a6b; --hero-ink: #f8fafc; --hero-ink-2: #c7d2e5;
   --o-correct: #2a78d6; --o-costly: #d03b3b; --o-missed: #eda100; --o-other: #8a8984; --o-none: #d6d5cf;
-  --halluc: #b3261e; --halluc-soft: #fbe9e7; --unver: #7a5200; --unver-soft: #fdf2dc;
-  --repro: #1f6f35; --repro-soft: #e3f4e8; --bad: #b3261e; --code: #f1f1ee;
+  --track: #eef0f4; --good: #0f7a35;
+  --halluc: #b3261e; --halluc-soft: #fdecea; --unver: #7a5200; --unver-soft: #fdf3dd;
+  --repro: #1f6f35; --repro-soft: #e4f4e9; --bad: #c62828; --code: #f6f7f9;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 16px rgba(15, 23, 42, .06);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
-    --bg: #121211; --panel: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9c9b95; --line: #2e2e2b;
-    --hover: #242422; --accent: #3987e5; --accent-soft: #1e2d44; --on-accent: #ffffff;
+    --bg: #0d1117; --panel: #161b22; --ink: #e6edf3; --ink-2: #b1bac4; --muted: #8b949e; --line: #262c36;
+    --hover: #1c2330; --accent: #3987e5; --accent-soft: #15233a; --on-accent: #ffffff;
+    --hero-1: #0b1424; --hero-2: #14294d; --hero-ink: #f0f4fa; --hero-ink-2: #a9b8d2;
     --o-correct: #3987e5; --o-costly: #d03b3b; --o-missed: #c98500; --o-other: #7d7c76; --o-none: #3d3c39;
+    --track: #202733; --good: #3fb768;
     --halluc: #ff8a80; --halluc-soft: #3a1f1d; --unver: #f3c26b; --unver-soft: #352b17;
-    --repro: #7fd69a; --repro-soft: #1b3324; --bad: #ff8a80; --code: #141413;
+    --repro: #7fd69a; --repro-soft: #1b3324; --bad: #ff7b72; --code: #0f141a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 16px rgba(0, 0, 0, .25);
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-header { padding: 18px 24px 6px; }
-h1 { font-size: 22px; margin: 0 0 2px; }
-h2 { font-size: 17px; margin: 0 0 4px; }
-h3 { font-size: 14px; margin: 18px 0 8px; }
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { letter-spacing: -.01em; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+h3 { font-size: 15px; margin: 22px 0 10px; }
 p { margin: 4px 0; }
 .sub { color: var(--ink-2); font-size: 13px; }
-.sub a { color: var(--accent); }
-main { padding: 0 24px 32px; max-width: 1400px; }
+a { color: var(--accent); }
 button { font: inherit; color: inherit; cursor: pointer; }
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0; position: sticky; top: 0; z-index: 5;
-  background: var(--bg); padding: 8px 0; }
-.tab, .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 14px; }
-.tab.on, .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
-.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 10px; }
-.guide div { font-size: 13px; color: var(--ink-2); }
-.guide strong { color: var(--ink); }
-details.help > summary { cursor: pointer; font-weight: 600; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); margin: 6px 0 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* hero */
+.hero { background: linear-gradient(135deg, var(--hero-1), var(--hero-2)); color: var(--hero-ink); padding: 28px 0 64px; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); font-weight: 800; font-size: 18px; }
+.hero h1 { font-size: 26px; margin: 0; }
+.tagline { color: var(--hero-ink-2); margin: 4px 0 0; font-size: 14px; }
+.hero .src { color: var(--hero-ink-2); font-size: 12px; margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hero .src code { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.16); border-radius: 6px; padding: 1px 7px; color: var(--hero-ink); }
+.hero .src a { color: #9cc3ff; }
+main.wrap { margin-top: -44px; padding-bottom: 40px; }
+
+/* surfaces */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; box-shadow: var(--shadow); }
+.section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* guide */
+details.help > summary { cursor: pointer; font-weight: 700; font-size: 15px; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.help > summary::-webkit-details-marker { display: none; }
+details.help > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+details.help[open] > summary::before { transform: rotate(90deg); }
+.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 14px; }
+.gcard { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--hover); font-size: 13px; color: var(--ink-2); }
+.gcard .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px;
+  background: var(--accent); color: var(--on-accent); margin-bottom: 8px; }
+.gcard strong { color: var(--ink); display: block; margin-bottom: 4px; font-size: 14px; }
+.gcard.red .num { background: var(--o-costly); }
+
+/* tabs */
+.tabs { display: inline-flex; gap: 4px; flex-wrap: wrap; margin: 4px 0 16px; padding: 4px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); position: sticky; top: 8px; z-index: 5; }
+.tab { border: 0; background: none; border-radius: 9px; padding: 7px 16px; font-weight: 600; color: var(--ink-2); }
+.tab:hover { background: var(--hover); color: var(--ink); }
+.tab.on { background: var(--accent); color: var(--on-accent); }
+.tab .count { font-weight: 500; opacity: .75; margin-left: 4px; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.chip:hover { background: var(--hover); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* legend + charts */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--ink-2); margin: 14px 0 8px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
-.card h2 button { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 700; font-size: 17px; }
-.headline { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; }
-.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 140px; }
-.stat .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stat .l { font-size: 12px; color: var(--ink-2); }
+.sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
 .chart { width: 100%; display: block; overflow: visible; }
 .chart text { fill: var(--ink-2); font-size: 12px; }
-.chart .name { fill: var(--ink); font-weight: 600; }
-.chart .val { fill: var(--ink); font-variant-numeric: tabular-nums; }
-.chart .seg { stroke: var(--panel); stroke-width: 2; }
-.chart .hit:hover + .seg, .chart .seg:hover { opacity: .85; }
-.chart .grid { stroke: var(--line); }
+.chart .name { fill: var(--ink); font-weight: 700; font-size: 13px; }
+.chart .val { fill: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.chart .track { fill: var(--track); }
+.chart .seg { stroke: var(--panel); stroke-width: 2; transition: opacity .1s; }
+.chart .seg:hover, .chart .seg:focus { opacity: .82; outline: none; }
 .tip { position: fixed; pointer-events: none; z-index: 20; background: var(--panel); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px;
-  box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; max-width: 280px; }
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); display: none; max-width: 300px; }
+
+/* overview cards + headline numbers */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+.card { display: flex; flex-direction: column; }
+.card .open { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.card .open:hover { background: var(--accent-soft); }
+.ds-pill { display: inline-block; background: var(--accent-soft); color: var(--accent); font-weight: 800; border-radius: 8px; padding: 2px 9px; margin-right: 8px; font-size: 14px; }
+.headline { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 4px; }
+.stat { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--hover); border-left: 4px solid var(--accent); }
+.stat.red { border-left-color: var(--o-costly); }
+.stat.green { border-left-color: var(--good); }
+.stat .n { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.stat.red .n { color: var(--bad); }
+.stat.green .n { color: var(--good); }
+.stat .l { font-size: 12px; color: var(--ink-2); }
+
+/* tables */
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; background: var(--hover); }
+th:first-child { border-top-left-radius: 8px; } th:last-child { border-top-right-radius: 8px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.sys { cursor: pointer; }
-tr.sys:hover { background: var(--hover); }
-tr.sys.on { background: var(--accent-soft); }
+tr.sys:hover td { background: var(--hover); }
+tr.sys.on td { background: var(--accent-soft); }
 .bad { color: var(--bad); font-weight: 700; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.layout { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 14px; }
-.queue { display: flex; flex-direction: column; max-height: 80vh; padding: 0; }
-.qtools { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+
+/* report browser */
+.layout { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 16px; }
+.queue { display: flex; flex-direction: column; max-height: 82vh; padding: 0; overflow: hidden; }
+.qtools { padding: 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 .qtools input, .qtools select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 6px; padding: 6px 8px; width: 100%; }
+  border-radius: 8px; padding: 8px 10px; width: 100%; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
 .list { overflow-y: auto; }
 .item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
-  background: none; padding: 9px 12px; }
+  border-left: 3px solid transparent; background: none; padding: 10px 14px; }
 .item:hover { background: var(--hover); }
-.item.on { background: var(--accent-soft); }
+.item.on { background: var(--accent-soft); border-left-color: var(--accent); }
+.item.costly { border-left-color: var(--o-costly); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
-.meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 3px; font-size: 12px; color: var(--ink-2); }
-.badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; border: 1px solid transparent; }
+.nowrap { white-space: nowrap; word-break: normal; }
+.meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.badge { display: inline-block; border-radius: 5px; padding: 1px 7px; font-size: 11px; font-weight: 700; letter-spacing: .03em; border: 1px solid transparent; }
 .v-HALLUCINATED { color: var(--halluc); background: var(--halluc-soft); }
 .v-UNVERIFIED { color: var(--unver); background: var(--unver-soft); }
 .v-REPRODUCIBLE { color: var(--repro); background: var(--repro-soft); }
 .v-none { color: var(--muted); border-color: var(--line); }
-.flag { color: var(--bad); font-weight: 700; font-size: 11px; }
+.flag { color: var(--bad); font-weight: 800; font-size: 11px; letter-spacing: .02em; }
 .detail { min-width: 0; }
+.detail-title { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; font-weight: 800; word-break: break-all; }
 .verdicts { display: flex; gap: 6px; flex-wrap: wrap; }
 .verdicts .chip { display: inline-flex; gap: 6px; align-items: center; }
 pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--code);
-  border: 1px solid var(--line); border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word;
-  max-height: 380px; overflow: auto; margin: 0; }
+  border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; word-break: break-word;
+  max-height: 400px; overflow: auto; margin: 0; }
 ol.rat { margin: 0; padding-left: 20px; }
-.cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--accent); margin-left: 4px; }
-.steps { display: flex; flex-direction: column; gap: 4px; }
-.step { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13px; }
+ol.rat li { margin-bottom: 4px; }
+.cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--accent);
+  background: var(--accent-soft); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.steps { display: flex; flex-direction: column; gap: 0; border-left: 2px solid var(--line); margin-left: 6px; }
+.step { display: grid; grid-template-columns: 88px 1fr; gap: 10px; font-size: 13px; padding: 4px 0 4px 14px; position: relative; }
+.step::before { content: ""; position: absolute; left: -6px; top: 11px; width: 10px; height: 10px; border-radius: 50%; background: var(--panel); border: 2px solid var(--accent); }
 .step .k { color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
-.empty { color: var(--ink-2); padding: 20px; text-align: center; }
+.empty { color: var(--ink-2); padding: 28px; text-align: center; }
 .err { color: var(--bad); }
-.note { border-left: 3px solid var(--o-missed); padding: 4px 10px; font-size: 13px; color: var(--ink-2); margin: 8px 0; }
+.note { border-left: 4px solid var(--o-missed); background: var(--hover); border-radius: 0 8px 8px 0; padding: 8px 12px; font-size: 13px; color: var(--ink-2); margin: 10px 0; }
+.note.red { border-left-color: var(--o-costly); }
+footer { color: var(--muted); font-size: 12px; text-align: center; padding: 8px 0 28px; }
 @media (max-width: 900px) {
-  header, main { padding-left: 16px; padding-right: 16px; }
-  .layout, .two { grid-template-columns: 1fr; }
-  .cards { grid-template-columns: 1fr; }
-  .queue { max-height: 55vh; }
+  .wrap { padding: 0 16px; }
+  .layout, .cards { grid-template-columns: 1fr; }
+  .headline { grid-template-columns: 1fr; }
+  .queue { max-height: 60vh; }
+  .tabs { display: flex; }
 }
 @media (forced-colors: active) { .chart .seg { stroke: CanvasText; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>SlopGate results</h1>
-  <div class="sub" id="source"></div>
+<header class="hero">
+  <div class="wrap">
+    <div class="brand"><div class="logo" aria-hidden="true">S</div>
+      <div><h1>SlopGate results</h1>
+        <p class="tagline">Evidence-grounded triage for AI-generated vulnerability reports</p></div></div>
+    <div class="src" id="source"></div>
+  </div>
 </header>
-<main>
+<main class="wrap">
   <section class="panel">
     <details class="help" open>
       <summary>How to read this page</summary>
       <div class="guide">
-        <div><strong>What SlopGate does.</strong> It checks a security report against the real code and gives one of three verdicts:
-          <span class="badge v-HALLUCINATED">HALLUCINATED</span> (the code it describes isn't there: probably fake),
-          <span class="badge v-UNVERIFIED">UNVERIFIED</span> (real code, bug not proven: a human should look),
-          <span class="badge v-REPRODUCIBLE">REPRODUCIBLE</span> (the crash was actually run and happened).</div>
-        <div><strong>The mistake that matters most</strong> is calling a real report HALLUCINATED, because a real bug then gets thrown away.
-          The project counts it as 500 times worse than wasting a review, so it is shown in <strong>red</strong> everywhere. Lower red is better.</div>
-        <div><strong>Each bar is one system on one dataset</strong>, split into what happened to its reports: blue right, red real report dismissed,
-          yellow fake report missed, grey other mistakes or not finished. Hover a bar for exact numbers; the table below each chart has them too.</div>
-        <div><strong>Click a dataset</strong> (tabs above) to see each report: every system's verdict, the evidence the system collected and why it decided.
+        <div class="gcard"><div class="num">1</div><strong>Three verdicts</strong>
+          SlopGate checks a report against the real code and answers
+          <span class="badge v-HALLUCINATED">HALLUCINATED</span> (the code isn't there: probably fake),
+          <span class="badge v-UNVERIFIED">UNVERIFIED</span> (real code, bug not proven: a human looks) or
+          <span class="badge v-REPRODUCIBLE">REPRODUCIBLE</span> (the crash was run and happened).</div>
+        <div class="gcard red"><div class="num">!</div><strong>Red is the costly mistake</strong>
+          Calling a real report HALLUCINATED throws a real bug away. The project counts it as 500 times worse than a wasted review,
+          so it is red everywhere. Less red is better.</div>
+        <div class="gcard"><div class="num">2</div><strong>Each bar is one system</strong>
+          Split into what happened to its reports: blue right, red real report dismissed, yellow fake missed,
+          grey other mistakes or unfinished. Hover a bar for exact numbers; tables repeat them.</div>
+        <div class="gcard"><div class="num">3</div><strong>Open a dataset to dig in</strong>
+          Pick a tab to see each report: what every system said, the checks it ran against the code, and why it decided.
           This page only reads saved results; it never runs a model.</div>
       </div>
     </details>
@@ -455,6 +523,7 @@ function outcomeChart(d, opts) {
     const m = d.summary[s], y = top + i * rowH, cy = y + rowH / 2;
     svg.append(sv("text", { x: 0, y: cy - (compact ? 0 : 7), "dominant-baseline": "middle", class: "name", text: s }));
     if (!compact) svg.append(sv("text", { x: 0, y: cy + 10, "dominant-baseline": "middle", text: short(sysName(s), 34) }));
+    svg.append(sv("rect", { class: "track", x: nameW, y: cy - barH / 2 - 2, width: plotW, height: barH + 4, rx: 6 }));
     let x = nameW;
     OUTCOMES.forEach(([key, label, color]) => {
       const n = outcomeCount(m, key);
@@ -462,7 +531,7 @@ function outcomeChart(d, opts) {
       const w = plotW * n / m.total;
       const lines = [s + (sysName(s) ? " · " + sysName(s) : ""), label + ": " + n + " of " + m.total + " (" + pct(n / m.total) + ")",
         "results from " + (m.run || "?") + ", " + (m.updated || "")];
-      svg.append(sv("rect", { class: "seg", x: x, y: cy - barH / 2, width: Math.max(w, 1.5), height: barH, rx: 3,
+      svg.append(sv("rect", { class: "seg", x: x, y: cy - barH / 2, width: Math.max(w, 1.5), height: barH, rx: 4,
         fill: css(color), tabindex: 0, "aria-label": lines.join(": "),
         onmousemove: (e) => showTip(e, lines), onmouseleave: hideTip, onfocus: (e) => { const b = e.target.getBoundingClientRect(); showTip({ clientX: b.left, clientY: b.bottom }, lines); }, onblur: hideTip }));
       x += w;
@@ -486,7 +555,7 @@ function timeChart(d) {
     const m = d.summary[s], cy = 3 + i * rowH + rowH / 2, w = Math.max((W - nameW - valW) * m.latency_s / max, 1.5);
     const lines = [s + " · " + sysName(s), num(m.latency_s) + " s per report", num(m.model_calls) + " model calls, " + num(m.tool_calls) + " tool calls per report"];
     svg.append(sv("text", { x: 0, y: cy, "dominant-baseline": "middle", class: "name", text: s }),
-      sv("rect", { class: "seg", x: nameW, y: cy - barH / 2, width: w, height: barH, rx: 3, fill: css("--o-correct"), tabindex: 0,
+      sv("rect", { class: "seg", x: nameW, y: cy - barH / 2, width: w, height: barH, rx: 4, fill: css("--o-correct"), tabindex: 0,
         "aria-label": lines.join(", "), onmousemove: (e) => showTip(e, lines), onmouseleave: hideTip }),
       sv("text", { x: nameW + w + 8, y: cy, "dominant-baseline": "middle", class: "val", text: num(m.latency_s) + " s" }));
   });
@@ -522,12 +591,14 @@ function summaryTable(d, clickable) {
 function headline(d) {
   const ok = d.systems.filter((s) => d.summary[s].completed);
   if (!ok.length) return null;
-  const fewestRed = ok.reduce((a, b) => (d.summary[b].costly < d.summary[a].costly ? b : a));
-  const best = ok.reduce((a, b) => ((d.summary[b].accuracy || 0) > (d.summary[a].accuracy || 0) ? b : a));
-  const stats = [[d.total, "reports in this dataset"],
-    [d.summary[fewestRed].costly, "real reports dismissed by " + fewestRed + " (fewest)"],
-    [pct(d.summary[best].accuracy), "right, by " + best + " (best)"]];
-  return el("div", { class: "headline" }, stats.map(([n, l]) => el("div", { class: "stat" }, el("div", { class: "n", text: String(n) }), el("div", { class: "l", text: l }))));
+  // ties go to the later (more capable) system in the comparison order, e.g. the agent over plain search
+  const fewestRed = ok.reduce((a, b) => (d.summary[b].costly <= d.summary[a].costly ? b : a));
+  const best = ok.reduce((a, b) => ((d.summary[b].accuracy || 0) >= (d.summary[a].accuracy || 0) ? b : a));
+  const red = d.summary[fewestRed].costly;
+  const stats = [[d.total, "reports in this dataset", ""],
+    [red, "real reports dismissed by " + fewestRed + " (fewest)", red ? "red" : "green"],
+    [pct(d.summary[best].accuracy), "right, by " + best + " (best)", "green"]];
+  return el("div", { class: "headline" }, stats.map(([n, l, c]) => el("div", { class: "stat " + c }, el("div", { class: "n", text: String(n) }), el("div", { class: "l", text: l }))));
 }
 
 function partialNote(d) {
@@ -538,10 +609,10 @@ function partialNote(d) {
 
 /* ---------- views ---------- */
 function renderTabs() {
-  const tabs = [["overview", "Overview"], ...DS.map((d) => [d, dsLabel(d) + " · " + DATA.datasets[d].total + " reports"])];
-  document.getElementById("tabs").replaceChildren(...tabs.map(([v, label]) => el("button", {
-    class: "tab" + (v === state.view ? " on" : ""), role: "tab", "aria-selected": String(v === state.view), text: label,
-    onclick: () => go(v) })));
+  const tabs = [["overview", "Overview", null], ...DS.map((d) => [d, dsLabel(d), DATA.datasets[d].total + " reports"])];
+  document.getElementById("tabs").replaceChildren(...tabs.map(([v, label, count]) => el("button", {
+    class: "tab" + (v === state.view ? " on" : ""), role: "tab", "aria-selected": String(v === state.view),
+    onclick: () => go(v) }, label, count ? el("span", { class: "count", text: "· " + count }) : null)));
 }
 
 function go(view) {
@@ -554,13 +625,15 @@ function renderOverview() {
   const cards = DS.map((name) => {
     const d = DATA.datasets[name];
     return el("section", { class: "panel card" },
-      el("h2", {}, el("button", { text: dsLabel(name) + " →", title: "Open " + dsLabel(name), onclick: () => go(name) })),
+      el("div", { class: "section-title" }, el("h2", {}, el("span", { class: "ds-pill", text: dsLabel(name) }), d.total + " reports"),
+        el("button", { class: "open", text: "Open " + dsLabel(name) + " →", onclick: () => go(name) })),
       el("p", { class: "sub", text: DATA.dataset_info[name] || "" }),
       headline(d), partialNote(d), legend(), outcomeChart(d, { compact: true }));
   });
   const src = el("p", { class: "sub" }, "Systems compared: ",
     ...[...new Set(DS.flatMap((d) => DATA.datasets[d].systems))].flatMap((s, i) => [i ? ", " : "", el("strong", { text: s }), " (" + sysName(s) + ")"]));
-  return [el("section", { class: "panel" }, el("h2", { text: "All datasets at a glance" }), src), el("div", { class: "cards" }, cards)];
+  return [el("section", { class: "panel" }, el("h2", { text: "All datasets at a glance" }), src), el("div", { class: "cards" }, cards),
+    el("footer", { text: "SlopGate · CSE 598 · generated by slopgate.evaluation.viewer from saved results" })];
 }
 
 const FILTERS = [["all", "All"], ["costly", "Real dismissed"], ["missed", "Fakes missed"], ["wrong", "All mistakes"],
@@ -571,7 +644,7 @@ const matches = (r, f) => f === "all" || (f === "wrong" ? r.wrong : f === "costl
 function renderDataset() {
   const d = ds(), name = state.view;
   const top = el("section", { class: "panel" },
-    el("h2", { text: dsLabel(name) }), el("p", { class: "sub", text: DATA.dataset_info[name] || "" }),
+    el("h2", {}, el("span", { class: "ds-pill", text: dsLabel(name) }), d.total + " reports"), el("p", { class: "sub", text: DATA.dataset_info[name] || "" }),
     headline(d), partialNote(d), legend(), outcomeChart(d, {}));
   const timing = el("section", { class: "panel" }, el("h3", { style: "margin-top:0", text: "How long each system takes per report" }),
     el("p", { class: "sub", text: "Seconds per report. AI systems wait for the model and for free-tier rate limits, so they are slower." }), timeChart(d));
@@ -594,7 +667,7 @@ function renderDataset() {
       onclick: () => { state.filter = f; state.id = null; render(); } })));
   const list = el("div", { class: "list" }, vis.length ? vis.map((r) => {
     const info = d.reports[r.id] || {};
-    return el("button", { class: "item" + (r.id === state.id ? " on" : ""), onclick: () => { state.id = r.id; render(); } },
+    return el("button", { class: "item" + (r.id === state.id ? " on" : r.costly ? " costly" : ""), onclick: () => { state.id = r.id; render(); } },
       el("div", { class: "mono", text: r.id }),
       el("div", { class: "meta" }, badge(r.verdict), "should be", badge(r.expected_verdict), info.subtype ? el("span", { text: info.subtype }) : null,
         r.costly ? el("span", { class: "flag", text: "REAL REPORT DISMISSED" }) : (r.wrong ? el("span", { class: "flag", text: "WRONG" }) : null),
@@ -605,7 +678,7 @@ function renderDataset() {
     el("div", { class: "layout" },
       el("div", { class: "panel queue" }, el("div", { class: "qtools" }, sysSelect, search, filters), list),
       el("div", { class: "panel detail" }, detail(d))));
-  return [top, table, timing, browse];
+  return [top, table, timing, browse, el("footer", { text: "SlopGate · CSE 598 · generated by slopgate.evaluation.viewer from saved results" })];
 }
 
 function stepText(s) {
@@ -623,20 +696,20 @@ function detail(d) {
   const r = state.id && rowFor(state.sys, state.id);
   if (!r) return el("div", { class: "empty", text: "Pick a report on the left." });
   const info = d.reports[r.id] || {};
-  const out = [el("div", { class: "mono", style: "font-size:15px;font-weight:700", text: r.id }),
+  const out = [el("div", { class: "detail-title", text: r.id }),
     el("p", { class: "sub", text: [info.subtype, "confidence " + num(r.confidence, 2), num(r.model_calls, 0) + " model calls",
       num(r.tool_calls, 0) + " checks run", num(r.latency_s) + " s"].filter(Boolean).join(" · ") })];
   out.push(el("h3", { text: "What each system said" }), el("div", { class: "verdicts" },
     el("span", { class: "chip" }, "should be", badge(r.expected_verdict)),
     ...d.systems.map((s) => { const o = rowFor(s, r.id); return el("button", { class: "chip" + (s === state.sys ? " on" : ""), title: sysName(s),
       onclick: () => { state.sys = s; render(); } }, s, badge(o && o.verdict)); })));
-  if (r.costly) out.push(el("p", { class: "note", style: "border-color:var(--o-costly)", text: state.sys + " called this real report HALLUCINATED: the most expensive mistake." }));
+  if (r.costly) out.push(el("p", { class: "note red", text: state.sys + " called this real report HALLUCINATED: the most expensive mistake." }));
   if (r.error) out.push(el("h3", { text: "Error" }), el("pre", { class: "err", text: String(r.error) }));
   if (r.rationale && r.rationale.length) out.push(el("h3", { text: "Why it decided this" }), el("ol", { class: "rat" },
     r.rationale.map((x) => el("li", {}, typeof x === "string" ? x : (x.text || short(x)), ...((x && x.cites) || []).map((c) => el("span", { class: "cite", text: c }))))));
   if (r.ledger && r.ledger.length) out.push(el("h3", { text: "Evidence: the checks that ran against the code" }), el("div", { class: "scroll" }, el("table", {},
     el("thead", {}, el("tr", {}, ["ID", "Check", "Arguments", "Result", "By"].map((h) => el("th", { text: h })))),
-    el("tbody", {}, r.ledger.map((e) => el("tr", {}, el("td", { class: "mono", text: e.id || "" }), el("td", { text: e.tool || "" }),
+    el("tbody", {}, r.ledger.map((e) => el("tr", {}, el("td", { class: "mono nowrap", text: e.id || "" }), el("td", { text: e.tool || "" }),
       el("td", {}, el("span", { class: "mono", text: short(e.args || {}, 120) }), e.result ? el("details", {}, el("summary", { text: "full result" }), el("pre", { text: JSON.stringify(e.result, null, 2) })) : null),
       el("td", { text: e.status || "" }), el("td", { text: e.by || "" })))))));
   if (r.trace && r.trace.length) out.push(el("h3", { text: "Step by step" }), el("div", { class: "steps" },
