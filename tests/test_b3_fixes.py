@@ -113,5 +113,51 @@ class Visibility(unittest.TestCase):
         self.assertNotIn("Grok", s.description)
 
 
+def curl_like_repo():
+    """detect_proxy lives in lib/url.c; lib/urlapi.c exists without it (the D2 curl case, cut down)."""
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "lib"))
+    open(os.path.join(d, "lib", "url.c"), "w").write(
+        "static char *detect_proxy(void *data, void *conn)\n{\n  char *proxy = 0;\n  return proxy;\n}\n\n"
+        "int main(void) { return detect_proxy(0, 0) != 0; }\n")
+    open(os.path.join(d, "lib", "urlapi.c"), "w").write("/* URL API */\nint curl_url_set(void) { return 0; }\n")
+    return d
+
+
+class ClaimedPairOnly(unittest.TestCase):
+    """B3 checks every function against every file; only the pair the report claims may decide."""
+
+    def test_passing_file_mention_does_not_close_a_real_report(self):
+        d = curl_like_repo()
+        text = ("# Heap overflow in proxy detection\n\nThe bug is in `detect_proxy()` in `lib/url.c`: the proxy string "
+                "is copied into a fixed buffer without a length check. A related limit lives in `lib/urlapi.c`.\n")
+        for system in ("b1", "b3_rules"):
+            r = build(system).triage(write(text), Workspace(d), d)
+            self.assertEqual(r["verdict"], "UNVERIFIED", system)
+        checked = [e["args"]["path"] for e in r["ledger"] if e["tool"] == "symbol_in_file"]
+        self.assertEqual(checked, ["lib/url.c", "lib/urlapi.c"])        # still checked and shown, just not decisive
+
+    def test_wrong_claimed_file_is_still_caught(self):
+        d = curl_like_repo()
+        text = "# Heap overflow in proxy detection\n\nThe bug is in `detect_proxy()` in `lib/urlapi.c`.\n"
+        self.assertEqual(build("b3_rules").triage(write(text), Workspace(d), d)["verdict"], "HALLUCINATED")
+
+    def test_line_is_judged_against_the_claimed_file_only(self):
+        from slopgate.agent_layer import verifier
+        from slopgate.agent_layer.ledger import Ledger
+        claims = [{"id": "C1", "type": "symbol", "value": "f", "role": "load-bearing"},
+                  {"id": "C2", "type": "path", "value": "big.c", "role": "load-bearing"},
+                  {"id": "C3", "type": "path", "value": "small.c", "role": "supporting"},
+                  {"id": "C4", "type": "line", "value": 300, "role": "supporting"}]
+        L = Ledger()
+        L.add("check_line_range", {"path": "big.c", "line": 300},
+              {"status": "IN_RANGE", "file_lines": 500, "in_range": True}, "fixed")
+        L.add("check_line_range", {"path": "small.c", "line": 300},
+              {"status": "OUT_OF_RANGE", "file_lines": 20, "in_range": False}, "fixed")
+        g = verifier.ledger_to_grounding(L, claims)
+        self.assertTrue(g["line_check"]["in_range"])
+        self.assertEqual([p["path"] for p in g["paths"]], ["big.c", "small.c"])
+
+
 if __name__ == "__main__":
     unittest.main()

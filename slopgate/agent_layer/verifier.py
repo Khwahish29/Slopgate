@@ -26,8 +26,18 @@ def primary_claims(claims):
 
 
 def ledger_to_grounding(L, claims):
+    """Grounding record for adjudicate.adjudicate from the ledger.
+
+    B3 checks every symbol against every path and every line against every path, so a ledger can
+    hold pairings the report never claimed ("is detect_proxy in lib/urlapi.c?" for a report that
+    only mentions urlapi.c in passing). Only the claimed pair may decide: when the claims name a
+    primary symbol and primary path, the location comes from that pair alone, and the line check
+    from the primary path alone. Without a claimed pair the last check is used, as before.
+    """
     g = {"symbols": [], "paths": [], "reachability": [],
          "version": {"ref": None, "exists": None, "note": "no version claimed"}}
+    pc = primary_claims(claims or [])
+    want_sym, want_path = pc["primary_symbol"], pc["primary_path"]
     seen_s, seen_p = set(), set()
     for r in L.rows:
         res, a = r["result"], r["args"]
@@ -41,14 +51,16 @@ def ledger_to_grounding(L, claims):
             g["paths"].append({"path": a["path"], "exists": res["exists"],
                                "line_count": res["line_count"]})
         elif r["tool"] == "check_line_range":
-            g["line_check"] = {"claimed": a["line"], "file_lines": res["file_lines"],
-                               "in_range": res["in_range"]}
+            if not want_path or a["path"] == want_path:          # a line is claimed against the primary file
+                g["line_check"] = {"claimed": a["line"], "file_lines": res["file_lines"],
+                                   "in_range": res["in_range"]}
             if a["path"] not in seen_p:
                 seen_p.add(a["path"])
                 g["paths"].append({"path": a["path"], "exists": res["status"] != "ABSENT",
                                    "line_count": res["file_lines"]})
         elif r["tool"] == "symbol_in_file" and "loc" in res:
-            g["symbol_location"] = res["loc"]
+            if not (want_sym and want_path) or (a["name"], a["path"]) == (want_sym, want_path):
+                g["symbol_location"] = res["loc"]
         elif r["tool"] == "resolve_tag":
             g["version"] = {"ref": a["version"], "known_tags": res.get("known_tags", []),
                             "exists": {"FOUND": True, "NOT_FOUND": False}.get(res["status"])}

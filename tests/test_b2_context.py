@@ -72,6 +72,54 @@ class NamedFiles(unittest.TestCase):
         d = tree({"lib/a.c": "x\n"})
         self.assertEqual(b2_single.named_files(Workspace(d), "see lib/ghost.c"), [("lib/ghost.c", None)])
 
+    def test_partial_path_is_found(self):
+        d = tree({"lib/vtls/openssl.c": "int ossl_connect(void) { return 0; }\n"})
+        out = b2_single.named_files(Workspace(d), "The bug is in `ossl_connect()` in vtls/openssl.c.")
+        self.assertEqual(out[0][0], os.path.join("lib", "vtls", "openssl.c"))
+        self.assertIn("ossl_connect", out[0][1])
+
+    def test_same_name_twice_picks_the_file_with_the_named_function(self):
+        d = tree({"lib/http.c": "int http_done(void) { return 0; }\n", "src/http.c": "int tool_http(void) { return 0; }\n"})
+        out = b2_single.named_files(Workspace(d), "The bug is in `http_done()` in http.c.")
+        self.assertEqual(out[0][0], os.path.join("lib", "http.c"))
+
+    def test_same_name_twice_without_a_hint_is_never_called_missing(self):
+        d = tree({"lib/http.c": "int a;\n", "src/http.c": "int b;\n"})
+        (path, body), = b2_single.named_files(Workspace(d), "The bug is somewhere in http.c.")
+        self.assertEqual(body, {"ambiguous": [os.path.join("lib", "http.c"), os.path.join("src", "http.c")]})
+        block = b2_single._file_block(path, body)
+        self.assertNotIn("no such file", block)
+        self.assertIn("not evidence that the file is missing", block)
+
+    def test_partial_path_cannot_escape_the_repo(self):
+        d = tree({"lib/a.c": "x\n"})
+        self.assertEqual(b2_single.candidates(d, "../lib/a.c"), [])
+        self.assertEqual(b2_single.candidates(d, "/lib/a.c"), [])
+
+
+class DatasetsUnchanged(unittest.TestCase):
+    """Every D1/D3/D4 report uses full paths, so the smarter lookup must give the model exactly the
+    files it saw before: saved B2 results stay comparable."""
+
+    def test_same_files_as_a_plain_exact_lookup(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        seen = 0
+        for d in ("d1", "d3", "d4"):
+            path = os.path.join(root, "corpus", d, d + ".jsonl")
+            if not os.path.isfile(path):
+                continue
+            for item in map(json.loads, open(path, encoding="utf-8")):
+                repo = os.path.join(root, item["repo"])
+                if not os.path.isdir(repo):
+                    continue
+                text, _ = b2_single.extract.sanitize(item["report"])
+                for p, body in b2_single.named_files(Workspace(repo), text):
+                    exact = os.path.isfile(os.path.join(repo, p))
+                    self.assertEqual(body is not None and not isinstance(body, dict), exact, (item["id"], p))
+                    seen += 1
+        if not seen:
+            self.skipTest("datasets not generated (make datasets)")
+
 
 class RenderFile(unittest.TestCase):
     def test_small_file_is_shown_whole(self):
