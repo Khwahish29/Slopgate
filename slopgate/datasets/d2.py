@@ -24,8 +24,22 @@ def resolve_pin(curl, pin):
     return git(curl, "rev-parse", pin + "^{commit}")
 
 
+def load_items(spec_paths):
+    """Items from one spec file or several (pilot + extensions), in order. An id may appear only once."""
+    if isinstance(spec_paths, str):
+        spec_paths = [spec_paths]
+    items, seen = [], set()
+    for p in spec_paths:
+        for it in json.load(open(p, encoding="utf-8"))["items"]:
+            if it["id"] in seen:
+                raise ValueError("duplicate D2 id %s (in %s)" % (it["id"], p))
+            seen.add(it["id"])
+            items.append(it)
+    return items
+
+
 def build(spec_path, curl, out):
-    spec = json.load(open(spec_path, encoding="utf-8"))
+    spec = {"items": load_items(spec_path)}
     wt_root = os.path.join(out, "worktrees")
     os.makedirs(os.path.join(out, "reports"), exist_ok=True)
     rows = []
@@ -50,7 +64,8 @@ def build(spec_path, curl, out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--spec", default=os.path.join("corpus", "d2", "d2_pilot.json"))
+    ap.add_argument("--spec", nargs="+", default=[os.path.join("corpus", "d2", "d2_pilot.json")],
+                    help="one or more spec files, merged in order (e.g. d2_pilot.json d2_extension.json)")
     ap.add_argument("--curl", default=os.path.join("corpus", "d2", "curl"))
     ap.add_argument("--out", default=os.path.join("corpus", "d2"))
     a = ap.parse_args(argv)

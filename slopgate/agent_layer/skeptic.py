@@ -235,7 +235,7 @@ def skeptic(report_text, ledger, claims, ws, ref, same_model=False, backend=None
     n0 = len(ledger.rows)
     before = verifier.deterministic_verdict(ledger, claims, [])["verdict"]
     objections = _rule_checks(ws, ledger, claims, ref)
-    if backend is not None:
+    if getattr(backend, "_ask", None) is not None:          # a backend without a model: rule checks only
         proposed = {"verdict": "HALLUCINATED", "reasons": []}
         objections += _model_checks(ws, ledger, claims, proposed, backend, MAX_MODEL_CHECKS)[0]
         sym = _primary(claims, "symbol")

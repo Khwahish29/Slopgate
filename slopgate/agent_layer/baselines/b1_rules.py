@@ -78,3 +78,37 @@ class B1Rules(System):
                 "rationale": [{"text": x, "cites": []} for x in det["reasons"]],
                 "ledger": L.dump(), "trace": [{"step": "extract", "source": self.backend.name,
                                                "claims": len(claims), "discarded": len(discarded)}]}
+
+
+class _RulesOnly:
+    """A skeptic backend with no model: skeptic.skeptic() then runs its rule checks only, even when a
+    SKEPTIC_* or XAI_* key is set in the environment."""
+    name = "rules-only"
+
+
+@register("b1_skeptic")
+class B1Skeptic(B1Rules):
+    """B1, then the skeptic pass on every HALLUCINATED verdict. Still no model call anywhere.
+
+    Isolates what the skeptic adds on its own: each objection (git history, ref drift, a name used in code)
+    comes from a tool row in the ledger, and the skeptic can only downgrade HALLUCINATED to UNVERIFIED."""
+    description = "B1 + skeptic pass (rule checks only, no model)"
+
+    def triage(self, report_path, ws, repo):
+        from .. import skeptic
+        res = super().triage(report_path, ws, repo)
+        res["method"] = self.description
+        if res["verdict"] != "HALLUCINATED":
+            return res
+        L = Ledger()
+        L.rows = [dict(r) for r in res["ledger"]]
+        out = skeptic.skeptic("", L, res["claims"], ws, None, backend=_RulesOnly())
+        res["trace"].append({"step": "skeptic", "verdict": out["verdict"],
+                             "objections": out["objections"], "rows": out["rows"]})
+        res.update(ledger=L.dump(), tool_calls=len(L.rows), skeptic_tool_calls=len(out["rows"]))
+        if out["verdict"] != "HALLUCINATED":
+            res["verdict"] = out["verdict"]
+            res["confidence"] = out["confidence"] or 0.5
+            res["rationale"] = [{"text": "skeptic: " + o["text"], "cites": o.get("cites", [])}
+                                for o in out["objections"] if not o.get("advisory")] + res["rationale"]
+        return res

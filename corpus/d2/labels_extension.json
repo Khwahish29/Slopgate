@@ -1,0 +1,102 @@
+{
+ "annotator": "khwahish",
+ "spec": "corpus/d2/d2_extension.json",
+ "labels": [
+  {
+   "id": "d2-h1-3116935",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3125820",
+   "gold": "HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3125832",
+   "gold": "HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3137657",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3158093",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3230082",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3249936",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3250490",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3293884",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3346118",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3395218",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3395227",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3399774",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3403880",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3418646",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3452725",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3465094",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3466896",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3468410",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3470095",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3506159",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3101127",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-2981245",
+   "gold": "NOT_HALLUCINATED"
+  },
+  {
+   "id": "d2-h1-3295650",
+   "gold": "HALLUCINATED"
+  }
+ ]
+}

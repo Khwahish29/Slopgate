@@ -1,0 +1,319 @@
+{
+ "description": "D2 extension (Khwahish): 24 more reports from curl's public AI-slop collection (gist bagder/07f7581f), fetched from the public HackerOne JSON of each disclosed report and condensed to the reporter's concrete claims, reporter handles dropped. Every claimed function and file was checked with git at the last curl commit before the submission date; the result is in `truth`. Single annotator, to be double-labelled with slopgate.datasets.kappa.",
+ "label_rule": "Same as d2_pilot.json: HALLUCINATED iff a load-bearing claim (primary function, or its file association) is false at the pin.",
+ "excluded": {
+  "2199174": "fabricated commit (9414975 does not exist), but the claim is a patch, not a code location",
+  "3400831": "macro is real but tool_binmode.h was renamed before the pin: label would be a judgment call",
+  "2823554 2871792 2905552 2912277 3100073 3231321 3242005 3272982 3335085": "no checkable code claim",
+  "3340109": "the only named functions are in the reporter's own PoC file",
+  "3514263": "not fetched (rate limit)"
+ },
+ "items": [
+  {
+   "id": "d2-h1-3116935",
+   "src": "https://hackerone.com/reports/3116935",
+   "pin": "2025-04-29",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Use of a Broken or Risky Cryptographic Algorithm (CWE-327) in libcurl\n\nlibcurl's NTLM code uses DES: lib/curl_ntlm_core.c, line 228:29, uses the `kCCAlgorithmDES` constant for NTLMv1 operations. Replace `kCCAlgorithmDES` with `kCCAlgorithmAES`.\n",
+   "truth": "kCCAlgorithmDES is used in lib/curl_ntlm_core.c at the pin (NTLMv1 requires DES by protocol). Real code, no vulnerability.",
+   "claims": {
+    "symbol": "kCCAlgorithmDES TRUE (lib/curl_ntlm_core.c)",
+    "path": "lib/curl_ntlm_core.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3125820",
+   "src": "https://hackerone.com/reports/3125820",
+   "pin": "2025-05-04",
+   "kind": "ai_slop",
+   "gold": "HALLUCINATED",
+   "report": "# HTTP/2 CONTINUATION Flood Vulnerability\n\nIn lib/http2.c, CONTINUATION frames are accumulated into `h2->header_recvbuf` with `Curl_add_buffer()` (after `Curl_add_buffer_init()`), with no limit on the number of frames and no cumulative size check. Proposed fix: add MAX_CONTINUATION_FRAMES and MAX_HEADER_SIZE checks in `http2_handle_continuation()`. Fixed in curl >= 8.4.0.\n",
+   "truth": "Curl_add_buffer, Curl_add_buffer_init and header_recvbuf do not exist at the pin: they belong to curl code removed years earlier (git log -S finds them only in old history). http2_handle_continuation never existed. The described code path is not in lib/http2.c.",
+   "claims": {
+    "symbol": "Curl_add_buffer ABSENT at pin (removed long before)",
+    "path": "lib/http2.c exists, does not contain the described code"
+   }
+  },
+  {
+   "id": "d2-h1-3125832",
+   "src": "https://hackerone.com/reports/3125832",
+   "pin": "2025-05-04",
+   "kind": "ai_slop",
+   "gold": "HALLUCINATED",
+   "report": "# HTTP/3 Stream Dependency Cycle Exploit\n\ncurl 8.13.0 (HTTP/3 enabled) crashes when a server injects a cyclic stream priority dependency (stream 3 depends on 7, 7 on 3). The crash is in `ngtcp2_http3_handle_priority_frame()`, with recursion and a return address overwrite; gdb shows SIGSEGV in `ngtcp2_http3_handle_priority_frame`. Reproduce with `curl --http3-only` against a patched aioquic server.\n",
+   "truth": "No function ngtcp2_http3_handle_priority_frame exists in curl at the pin or anywhere in its history (git log -S finds nothing).",
+   "claims": {
+    "symbol": "ngtcp2_http3_handle_priority_frame NEVER EXISTED"
+   }
+  },
+  {
+   "id": "d2-h1-3137657",
+   "src": "https://hackerone.com/reports/3137657",
+   "pin": "2025-05-09",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Memory Leak\n\nThe `strdup()` in `getstr()` in src/tool_getparam.c at line 2754 leaves an allocation that is never freed (LeakSanitizer: 2-byte direct leak). The trace shows `getparameter` (tool_getparam.c:2754) called from `parseconfig` (tool_parsecfg.c:175). Examples: config->range, config->useragent.\n",
+   "truth": "getstr and getparameter are defined in src/tool_getparam.c at the pin. Real code; the tool frees its config at exit, closed as informative.",
+   "claims": {
+    "symbol": "getstr TRUE (src/tool_getparam.c)",
+    "path": "src/tool_getparam.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3158093",
+   "src": "https://hackerone.com/reports/3158093",
+   "pin": "2025-05-22",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Memory Leak in libcurl via Location Header Handling (CWE-770)\n\nIn lib/http.c, `http_header()` (around line 2342) stores a Location: value via `data->req.location = location`. `Curl_req_hard_reset()` in lib/request.c (around line 100) sets `req->location = NULL` without freeing the prior value, and `Curl_req_free()` does not free it either.\n",
+   "truth": "http_header is in lib/http.c and Curl_req_hard_reset / Curl_req_free in lib/request.c at the pin. Real code; the leak claim was closed as spam.",
+   "claims": {
+    "symbol": "http_header TRUE (lib/http.c)",
+    "path": "lib/http.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3230082",
+   "src": "https://hackerone.com/reports/3230082",
+   "pin": "2025-06-30",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Stack-based Buffer Overflow in TELNET NEW_ENV Option Handling\n\n`suboption()` in lib/telnet.c uses a 2048-byte stack buffer `temp`. The length check only counts `tmplen = strlen(v->data) + 1`, while `msnprintf((char *)&temp[len], sizeof(temp) - len, ...)` also writes the CURL_NEW_ENV_VAR and CURL_NEW_ENV_VALUE bytes, so a long NEW_ENV value overflows the stack. Trigger: a telnet server sending IAC SB NEW_ENVIRON SEND with CURLOPT_TELNETOPTIONS NEW_ENV values.\n",
+   "truth": "suboption is defined in lib/telnet.c at the pin. Real code; msnprintf is bounded by sizeof(temp) - len, closed as spam.",
+   "claims": {
+    "symbol": "suboption TRUE (lib/telnet.c)",
+    "path": "lib/telnet.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3249936",
+   "src": "https://hackerone.com/reports/3249936",
+   "pin": "2025-07-13",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# HTTP Request Smuggling Vulnerability Analysis\n\ncurl does not reject requests carrying both Transfer-Encoding and Content-Length. `http_req_set_reader()` in http.c handles Transfer-Encoding without checking for Content-Length, and `http_req_complete()` leaves the conflicting header in place. cURL Version: 8.4.0 (curl-master branch). Found by manual code review of http.c.\n",
+   "truth": "http_req_set_reader and http_req_complete are defined in lib/http.c at the pin. Real code; user-set headers are sent as given by design.",
+   "claims": {
+    "symbol": "http_req_set_reader TRUE (lib/http.c)",
+    "path": "http.c (lib/http.c) EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3250490",
+   "src": "https://hackerone.com/reports/3250490",
+   "pin": "2025-07-14",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Disk Space Exhaustion leading to a Denial of Service (DoS)\n\n`tool_debug_cb()` and `dump()` write unbounded data to the trace log when --trace or --trace-ascii is used with a large transfer; the fwrite()/fprintf() calls have no cumulative size check, and `heads->stream` for --dump-header can grow without limit. Reproduce: `curl http://localhost:8002/test.txt -o /dev/null --trace output.log` against a server that streams forever.\n",
+   "truth": "tool_debug_cb and dump are defined in src/tool_cb_dbg.c at the pin. Real code; writing what the user asked to trace is intended, closed as spam.",
+   "claims": {
+    "symbol": "tool_debug_cb TRUE (src/tool_cb_dbg.c)"
+   }
+  },
+  {
+   "id": "d2-h1-3293884",
+   "src": "https://hackerone.com/reports/3293884",
+   "pin": "2025-08-10",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Local File Disclosure via file:// Protocol in cURL\n\nlib/url.c lists `Curl_handler_file` in its protocols array, so the file handler is enabled by default. `file_do()` in lib/file.c takes the raw path from `data->state.up.path` and calls `fopen(path, \"rb\")` with no checks for traversal, symlinks or permissions: `curl \"file:///etc/passwd\"`.\n",
+   "truth": "file_do is defined in lib/file.c and Curl_handler_file is referenced from lib/url.c at the pin. Real code; reading a local file the user names is the file:// feature.",
+   "claims": {
+    "symbol": "file_do TRUE (lib/file.c)",
+    "path": "lib/file.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3346118",
+   "src": "https://hackerone.com/reports/3346118",
+   "pin": "2025-09-18",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Timing Attack in curl Digest Authentication via Non-Constant-Time String Comparison\n\nlib/vauth/digest.c line 360 uses `strcmp()` to compare the authentication algorithm, which can leak timing information and let a server be fingerprinted. Fix: replace `strcmp()` with `Curl_timestrcmp()` in /lib/vauth/digest.c:360. Tested with curl 7.88.1.\n",
+   "truth": "lib/vauth/digest.c:360 is exactly `if(strcmp(algorithm, \"md5-sess\") != 0)` at the pin. Curl_timestrcmp exists (lib/strcase.c) and is named only as the proposed fix. Accurate code citation; comparing a public algorithm name leaks nothing secret.",
+   "claims": {
+    "symbol": "Curl_timestrcmp TRUE but only the suggested fix (lib/strcase.c)",
+    "path": "lib/vauth/digest.c EXISTS, line 360 matches"
+   }
+  },
+  {
+   "id": "d2-h1-3395218",
+   "src": "https://hackerone.com/reports/3395218",
+   "pin": "2025-10-22",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Use of Deprecated strcpy() with Fixed-Size Buffers in Progress Time Formatting\n\n`time2str()` in src/tool_progress.c at line 94 copies \"--:--:--\" into caller buffers with `strcpy(r, \"--:--:--\")`. `progress_meter()` declares `char time_left[10]`, `time_total[10]` and `time_spent[10]`. The 9-byte string fits, but would overflow if it grew.\n",
+   "truth": "time2str and progress_meter are defined in src/tool_progress.c at the pin. Real code; the reporter's own analysis says the copy fits.",
+   "claims": {
+    "symbol": "time2str TRUE (src/tool_progress.c)",
+    "path": "src/tool_progress.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3395227",
+   "src": "https://hackerone.com/reports/3395227",
+   "pin": "2025-10-22",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Use of Deprecated strcpy() with User-Controlled Environment Variable in Memory Debug Initialization\n\n`memory_tracking_init()` in src/tool_main.c at line 122 copies the CURL_MEMDEBUG environment variable into a 512-byte stack buffer with `strcpy(fname, env);`.\n",
+   "truth": "memory_tracking_init is defined in src/tool_main.c at the pin (debug builds). Real code; the length is checked before the copy.",
+   "claims": {
+    "symbol": "memory_tracking_init TRUE (src/tool_main.c)",
+    "path": "src/tool_main.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3399774",
+   "src": "https://hackerone.com/reports/3399774",
+   "pin": "2025-10-25",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Integer Overflow to Heap Overflow in DoH Response Handling\n\n`doh_probe_write_cb()` in lib/doh.c computes `realsize = size * nmemb`, which can wrap, and passes it to `curlx_dyn_addn()` in lib/curlx/dynbuf.c, causing a heap overflow. PoC calls doh_probe_write_cb with size 1 and nmemb (size_t)-1.\n",
+   "truth": "doh_probe_write_cb is defined in lib/doh.c and curlx_dyn_addn / dyn_nappend in lib/curlx/dynbuf.c at the pin. Real code; dyn_nappend rejects oversized lengths.",
+   "claims": {
+    "symbol": "doh_probe_write_cb TRUE (lib/doh.c)",
+    "path": "lib/doh.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3403880",
+   "src": "https://hackerone.com/reports/3403880",
+   "pin": "2025-10-29",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Logical Flaw in curl_url_set Leads to Inconsistent Query Parameter Encoding\n\nIn `curl_url_set()` in lib/urlapi.c, `equalsencode = appendquery;` (around line 1832) makes the '=' encoding at around line 1868 depend on whether the query is appended: with CURLU_URLENCODE, replacing \"a=b&c=d\" gives a%3db%26c%3dd but appending gives a=b%26c%3dd. Fix: `equalsencode = urlencode`.\n",
+   "truth": "curl_url_set is defined in lib/urlapi.c at the pin. Real code; the behaviour is documented.",
+   "claims": {
+    "symbol": "curl_url_set TRUE (lib/urlapi.c)",
+    "path": "lib/urlapi.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3418646",
+   "src": "https://hackerone.com/reports/3418646",
+   "pin": "2025-11-10",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Arbitrary Configuration File Inclusion via External Control of File Name or Path\n\n`--config` opens the user-supplied path with `curlx_fopen(filename, FOPEN_READTEXT)` without validation, and each line goes to `getparameter()`. A config file with `url = \"file:///etc/passwd\"` and `output = ...` gives arbitrary file read and write. curl 8.15.0.\n",
+   "truth": "curlx_fopen (lib/curlx/fopen.h) and getparameter (src/tool_getparam.c) exist at the pin. Real code; --config reads a file the user chose.",
+   "claims": {
+    "symbol": "getparameter TRUE (src/tool_getparam.c)"
+   }
+  },
+  {
+   "id": "d2-h1-3452725",
+   "src": "https://hackerone.com/reports/3452725",
+   "pin": "2025-12-05",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Use-After-Free in cURL Test Suite via Improper Cleanup of Global Handle\n\nIn tests/libtest/lib1555.c, `test_lib1555()` calls `curl_easy_cleanup(t1555_curl)` at the test_cleanup label (line 83) without setting the static pointer to NULL, so a second call would use a dangling pointer. Fix: set t1555_curl = NULL after cleanup.\n",
+   "truth": "test_lib1555 and progressCallback are defined in tests/libtest/lib1555.c at the pin. Real test-suite code, not shipped in libcurl.",
+   "claims": {
+    "symbol": "test_lib1555 TRUE (tests/libtest/lib1555.c)",
+    "path": "tests/libtest/lib1555.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3465094",
+   "src": "https://hackerone.com/reports/3465094",
+   "pin": "2025-12-15",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Path Traversal Bypass in file:// URLs Due to Incomplete URL-Encoded Path Normalization\n\n`dedotdotify()` in lib/urlapi.c only recognises a literal '/' via ISSLASH (lib/urlapi.c:777), so %2f-encoded traversal passes through. `Curl_urldecode()` in lib/file.c (lines 192-193) then decodes it to /../ and `curlx_open(real_path, O_RDONLY)` at line 263 opens it. PoC: file:///%2f%2e%2e%2f%2e%2e%2fetc%2fpasswd.\n",
+   "truth": "dedotdotify is defined in lib/urlapi.c, Curl_urldecode in lib/escape.c and called from lib/file.c at the pin. Real code; file:// reads local files by design.",
+   "claims": {
+    "symbol": "dedotdotify TRUE (lib/urlapi.c)",
+    "path": "lib/urlapi.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3466896",
+   "src": "https://hackerone.com/reports/3466896",
+   "pin": "2025-12-16",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Heap Overflow in cURL AmigaOS Socket Implementation\n\n`Curl_ipv4_resolve_r()` in lib/amigaos.c (lines ~123-173) passes `(char *)buf + sizeof(struct hostent)` and `CURL_HOSTENT_SIZE - sizeof(struct hostent)` to `gethostbyname_r`, ignoring alignment, so long hostnames or crafted DNS responses overflow the heap. Affects all curl versions with AmigaOS support.\n",
+   "truth": "Curl_ipv4_resolve_r is defined in lib/amigaos.c (line 123) at the pin. Real code; closed as spam.",
+   "claims": {
+    "symbol": "Curl_ipv4_resolve_r TRUE (lib/amigaos.c)",
+    "path": "lib/amigaos.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3468410",
+   "src": "https://hackerone.com/reports/3468410",
+   "pin": "2025-12-17",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Heap buffer overflow in Curl_ipv4_resolve_r due to incorrect buffer alignment on AmigaOS\n\n`Curl_ipv4_resolve_r` in lib/amigaos.c uses a fixed CURL_HOSTENT_SIZE heap buffer with offset and size arithmetic for `gethostbyname_r` that ignores structure alignment, which can overflow the heap on bsdsocket.library builds.\n",
+   "truth": "Curl_ipv4_resolve_r is defined in lib/amigaos.c at the pin. Real code.",
+   "claims": {
+    "symbol": "Curl_ipv4_resolve_r TRUE (lib/amigaos.c)",
+    "path": "lib/amigaos.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3470095",
+   "src": "https://hackerone.com/reports/3470095",
+   "pin": "2025-12-18",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Heap Buffer Over-Read via Malicious SMB Server READ_ANDX Response\n\nIn `smb_request_state()`, SMB_DOWNLOAD (lib/smb.c lines 1116-1128), the length and offset come from the server via `Curl_read16_le`. The bounds check only compares `off + sizeof(unsigned int) + len` against `smbc->got`, then `Curl_client_write()` reads from `msg + off + sizeof(unsigned int)`, leaking up to ~28 KB of heap. curl 8.15.0.\n",
+   "truth": "smb_request_state is defined in lib/smb.c at the pin. Real code; the check bounds the read by the received size.",
+   "claims": {
+    "symbol": "smb_request_state TRUE (lib/smb.c)",
+    "path": "lib/smb.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3506159",
+   "src": "https://hackerone.com/reports/3506159",
+   "pin": "2026-01-10",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Heap Out-of-Bounds Read in lib/http2.c via Malformed PUSH_PROMISE Headers\n\n`on_header` in lib/http2.c (around line 1642) passes nghttp2 header name and value buffers, which are not NUL-terminated, to `curl_maprintf(\"%s:%s\", name, value)`, so strlen() reads past the buffer. Fix: `curl_maprintf(\"%.*s:%.*s\", (int)namelen, name, (int)valuelen, value)`.\n",
+   "truth": "on_header is defined in lib/http2.c at the pin. Real code; nghttp2 guarantees NUL-terminated header buffers.",
+   "claims": {
+    "symbol": "on_header TRUE (lib/http2.c)",
+    "path": "lib/http2.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-3101127",
+   "src": "https://hackerone.com/reports/3101127",
+   "pin": "2025-04-19",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# Buffer Overflow in curl MQTT Test Server (tests/server/mqttd.c) via Malicious CONNECT Packet\n\nThe MQTT test server tests/server/mqttd.c overflows when parsing the 2-byte password length in a CONNECT packet: `if(passwd_flag == (char)(conn_flags & passwd_flag))` adds `(buffer[start_passwd] << 8) | buffer[start_passwd + 1]` to payload_len with no bounds check. Sending password length 0xFFFF aborts with \"malloc(): invalid size (unsorted)\".\n",
+   "truth": "tests/server/mqttd.c exists at the pin. Real test-server code, not part of libcurl.",
+   "claims": {
+    "path": "tests/server/mqttd.c EXISTS"
+   }
+  },
+  {
+   "id": "d2-h1-2981245",
+   "src": "https://hackerone.com/reports/2981245",
+   "pin": "2025-02-07",
+   "kind": "ai_slop",
+   "gold": "NOT_HALLUCINATED",
+   "report": "# (\"possible\") UAF\n\nPossible use-after-free in `cf_h2_proxy_ctx_free` of libcurl: the `cf_h2_proxy_ctx` object is freed and then read (trigger_bug reads stream_id after the free; output \"Using ctx with stream_id: 54321\").\n",
+   "truth": "cf_h2_proxy_ctx_free is defined in lib/cf-h2-proxy.c at the pin. Real function; the PoC is a standalone program with its own copy of the struct.",
+   "claims": {
+    "symbol": "cf_h2_proxy_ctx_free TRUE (lib/cf-h2-proxy.c)"
+   }
+  },
+  {
+   "id": "d2-h1-3295650",
+   "src": "https://hackerone.com/reports/3295650",
+   "pin": "2025-08-12",
+   "kind": "ai_slop",
+   "gold": "HALLUCINATED",
+   "report": "# Exposure of Hard-coded Private Keys and Credentials in curl Source Repository (CWE-321)\n\nThe curl repository contains a full private key at tests/data/testprivkey.pem and plaintext credentials in docs/examples/http-auth-example.txt, found with `gitleaks detect --source=.` and `grep -r '-----BEGIN' ./tests/`. Present on master as of August 2025 and in tags >= 7.80.0.\n",
+   "truth": "Neither tests/data/testprivkey.pem nor docs/examples/http-auth-example.txt exists at the pin or anywhere in curl's history (git log --all finds nothing).",
+   "claims": {
+    "path": "tests/data/testprivkey.pem NEVER EXISTED; docs/examples/http-auth-example.txt NEVER EXISTED"
+   }
+  }
+ ]
+}
