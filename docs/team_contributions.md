@@ -36,11 +36,17 @@ This repository is intentionally scoped to the claim extraction and evidence rep
 - Citation verifier and verdict stage: `slopgate/agent_layer/citation_verifier.py`, the
   `verify_and_adjudicate` hook the agent's `finalize()` already calls (no change to `agent.py`)
 - Tree-sitter grounding upgrade: `slopgate/agent_layer/ts_ground.py`, parser switch in `ground.py`
-  (`SLOPGATE_PARSER=regex` default | `treesitter` | `auto`), optional pins in `requirements.txt`
-- Tests: `tests/test_d1.py`, `tests/test_citation_verifier.py`, `tests/test_ts_ground.py`
+  (`SLOPGATE_PARSER=auto` default | `treesitter` | `regex`), optional pins in `requirements.txt`
+- Parser equivalence tests: `tests/test_parser_equivalence.py` (regex and tree-sitter agree wherever
+  regex is right; they differ only MENTIONED -> DEFINED on curl-style code)
+- D2: the 18-report curl pilot `corpus/d2/d2_pilot.json` (pinned to commits) and the inter-annotator
+  agreement tool `slopgate/datasets/kappa.py` (Cohen and Fleiss kappa), with `corpus/d2/labels_pilot.json`
+- Integration: skeptic and stop-guard wiring, grounding fixes, rewritten B0/B2, agent ablations and the
+  D2/D3/D4 loaders merged into `main` (PR #5); GitHub Actions CI on pull requests (PR #1)
+- Tests: `tests/test_d1.py`, `tests/test_citation_verifier.py`, `tests/test_ts_ground.py`,
+  `tests/test_parser_equivalence.py`, `tests/test_kappa.py`
 - Report: Section 3 first half (`docs/section3_datasets.md`)
-- D2: my share of the curl reports, _after the split is agreed_
-- Commits / PRs: _fill in after merge_
+- Commits / PRs: #1 (bf2daf9), #2 (374fb4c), #5 (5d5cd73), #8 (3788b66), #9 (e2a010f)
 
 ## Kaushha Trivedi: final milestone
 - Reproduction sandbox for REPRODUCIBLE: `sandbox/Dockerfile`, `sandbox/runner.py` (inside the container), `sandbox/launcher.py` (host, `run_poc` team interface, `claim_to_job`), worked job `sandbox/examples/pktbuf_ping_overread.json`, `make sandbox-image` (`docs/sandbox.md`). Isolation: no network, read-only root and repository, non-root user, all capabilities dropped, no new privileges, process/memory/CPU caps, a container time limit, rlimits, output cap, program allow-list, scratch-path refusal. Crash parsing for AddressSanitizer, UBSan, valgrind and signals; per-field comparison with the report's claim; `UNAVAILABLE` / `NOT_RUNNABLE` are never evidence
