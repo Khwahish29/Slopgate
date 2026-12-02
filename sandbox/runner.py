@@ -161,6 +161,13 @@ def parse_crash(res, root=""):
     return obs
 
 
+def same_file(a, b):
+    """True if two paths can name the same file: equal, or one is the other's tail at a "/" boundary
+    ("buf.c" ~ "lib/buf.c"). A plain suffix is not enough: "p.c" must not match "lib/tmp.c"."""
+    a, b = a.strip("/"), b.strip("/")
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
 def compare(expected, observed):
     """Per-field agreement for the fields `expected` actually gives. Frames match if any wanted name appears."""
     out = {}
@@ -171,7 +178,7 @@ def compare(expected, observed):
         if key == "frames":
             out[key] = bool(got) and any(w in got for w in want)
         elif key == "crash_in":
-            out[key] = bool(got) and (str(got).endswith(str(want)) or str(want).endswith(str(got)))
+            out[key] = bool(got) and same_file(str(got), str(want))
         elif key == "error":
             out[key] = bool(got) and (str(want).lower() in str(got).lower() or str(got).lower() in str(want).lower())
         else:

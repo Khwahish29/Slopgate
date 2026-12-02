@@ -16,7 +16,7 @@ report ──► repro_extract (Khwahish) ──► job JSON ──► agent_lay
 
 ## Team contract
 
-`run_poc(workspace, claim) -> result` in `sandbox/launcher.py`. `workspace` is the agent's `Workspace` (its checkout of the claimed ref is mounted read-only), `claim` is the `extract_repro` dict. `claim_to_job` does the mapping: non-risky commands become steps (`sh -c` if they use shell operators), source blocks become `poc_<n>.<ext>` files, risky commands are returned in `skipped` and never run, `expected` is passed through. Nothing runnable and safe gives `NOT_RUNNABLE` without starting Docker. Prakruti's `agent_layer/sandbox.py` only needs to call this and turn the status into evidence.
+`run_poc(workspace, claim) -> result` in `sandbox/launcher.py`. `workspace` is the agent's `Workspace` (its checkout of the claimed ref is mounted read-only), `claim` is the `extract_repro` dict. `claim_to_job` does the mapping: non-risky commands become steps (`sh -c` if they use shell operators); source blocks become `poc_<n>.<ext>` files and are also saved under the name the report's own commands use (`gcc poc.c` -> `poc.c`), never over a file the project already has; risky commands (network tools, `sudo`, `rm -r`, piping into a shell, raw devices) are returned in `skipped` and never run, whether or not the extractor flagged them; `expected` is passed through. A crash location matches the claimed file only at a directory boundary (`buf.c` ~ `lib/buf.c`, but `p.c` is not `lib/tmp.c`). Nothing runnable and safe gives `NOT_RUNNABLE` without starting Docker. Prakruti's `agent_layer/sandbox.py` only needs to call this and turn the status into evidence.
 
 ## Job (stdin of the runner / first argument of `run_job`)
 

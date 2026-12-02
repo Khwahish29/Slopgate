@@ -15,6 +15,7 @@ never a crash verdict, so a caller can fall back without mistaking "could not ru
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -76,21 +77,55 @@ SHELL_CHARS = set("|&;<>$`()")
 SOURCE_EXT = {"c": "c", "cpp": "cpp", "c++": "cpp", "cc": "cpp", "python": "py", "py": "py"}
 
 
-def claim_to_job(claim):
+EXT_FAMILY = {"c": ("c",), "cpp": ("cpp", "cc", "cxx"), "py": ("py",)}
+# Checked here as well as by the extractor's `risky` flag, so a command is never run just because the
+# flag was missing: network tools, privilege, recursive deletion, piping into a shell, raw devices.
+RISKY = re.compile(r"(?:^|[\s;&|(`$])(?:curl|wget|nc|ncat|netcat|ssh|scp|rsync|ftp|telnet|sudo|su|doas|"
+                   r"chown|mkfs(?:\.\w+)?|shutdown|reboot)(?=\s|$)|\brm\s+-\w*[rR]|\|\s*(?:sh|bash|zsh|dash)\b|"
+                   r"/dev/(?:tcp|udp)/|>\s*/(?:dev|etc|proc|sys)/")
+
+
+def is_risky(cmd):
+    return bool(RISKY.search(cmd or ""))
+
+
+def poc_names(commands, ext):
+    """File names with this extension that the report's commands use, in order (bare names only:
+    "poc.c" in "gcc poc.c -o poc"). Paths with a directory are the project's own files."""
+    exts = "|".join(re.escape(e) for e in EXT_FAMILY.get(ext, (ext,)))
+    out = []
+    for cmd in commands:
+        for m in re.finditer(r"(?<![\w/.\-])([\w\-]+(?:\.[\w\-]+)*\.(?:%s))(?![\w.])" % exts, cmd):
+            if m.group(1) not in out:
+                out.append(m.group(1))
+    return out
+
+
+def claim_to_job(claim, exists=None):
     """(job_without_repo, skipped) from a repro_extract dict. Pure; nothing runs.
 
-    Risky commands (network, privilege, deletion, pipe-into-shell) are never put in the job; they are
-    returned in `skipped`. Commands with shell operators run as `sh -c`, the rest as a plain argv.
-    Source blocks are written to poc_<n>.<ext>; data blocks are ignored. If the report gave nothing
-    runnable and safe, `steps` is empty and the caller gets NOT_RUNNABLE.
+    Risky commands (network, privilege, deletion, pipe-into-shell) are never put in the job, whether
+    or not the extractor flagged them; they are returned in `skipped`. Commands with shell operators
+    run as `sh -c`, the rest as a plain argv. Source blocks are written to poc_<n>.<ext> and also under
+    the name the report's own commands use ("gcc poc.c" -> poc.c), matched in order per extension,
+    unless `exists(name)` says the project already has that file (it is never overwritten). Data
+    blocks are ignored. If the report gave nothing runnable and safe, `steps` is empty and the caller
+    gets NOT_RUNNABLE.
     """
     files, steps, skipped = {}, [], []
+    cmds = [(c.get("cmd") or "").strip() for c in claim.get("commands") or [] if not c.get("risky") and not is_risky(c.get("cmd"))]
+    used = {}
     for i, block in enumerate(claim.get("code") or []):
         ext = SOURCE_EXT.get((block.get("lang") or "").lower())
         if block.get("kind") == "source" and ext:
             files["poc_%d.%s" % (i, ext)] = block.get("code", "")
+            names = [n for n in poc_names(cmds, ext) if not (exists and exists(n))]
+            k = used.get(ext, 0)
+            if k < len(names):
+                files[names[k]] = block.get("code", "")
+                used[ext] = k + 1
     for c in claim.get("commands") or []:
-        if c.get("risky"):
+        if c.get("risky") or is_risky(c.get("cmd")):
             skipped.append(c.get("cmd"))
             continue
         cmd = (c.get("cmd") or "").strip()
@@ -119,6 +154,7 @@ def run_poc(workspace, claim, ref=None, **kw):
         return {"status": "NOT_RUNNABLE", "observed": {}, "matches": {}, "steps": [], "skipped": skipped,
                 "notes": "no runnable, non-risky command in the report"}
     path = workspace.checkout(ref or claim.get("ref"))[0]
+    job, skipped = claim_to_job(claim, exists=lambda n: os.path.exists(os.path.join(path, n)))   # never shadow a project file
     res = run_job(job, path, **kw)
     res.setdefault("skipped", skipped)
     return res
