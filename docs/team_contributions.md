@@ -10,24 +10,63 @@
 This repository is intentionally scoped to the claim extraction and evidence representation contribution for the current milestone.
 
 ## Khwahish Patel: final milestone (Section 7)
-- Prose claim extractor: `slopgate/agent_layer/prose_extract.py`
-- B1 baseline, registered as `b1`: `slopgate/agent_layer/baselines/b1_rules.py`
-- Skeptic pass: `slopgate/agent_layer/skeptic.py`
-- Tests: `tests/test_prose_extract.py`, `tests/test_b1_skeptic.py`
-- Report: Section 1 (`docs/section1_introduction.md`)
-- Robustness evaluation (D3 suppression, D4 injection, sanitizer): `slopgate/evaluation/robustness.py`
-- Skeptic wiring: rule checks at the agent's ref, re-adjudication, cached and capped skeptic model,
-  objections and skeptic model cost in the agent trace (`skeptic.py`, skeptic call site in `agent.py`)
-- Extractor fixes (`prose_extract.py`): generic bullet fields, docs paths, whole-word symbol/path
-  association, test/fuzz paths lose ties
-- Sanitizer improvements for injection and suppression (`extract.sanitize`): Unicode normalisation,
-  hidden characters, pattern families, signal `kind`
-- Repro-claim extractor for the sandbox: `slopgate/agent_layer/repro_extract.py`
-- Calibration and HALLUCINATED threshold: `slopgate/evaluation/calibrate.py`
-- Demo driver: `slopgate/demo.py`
-- Tests: `tests/test_sanitize.py`, `tests/test_repro_extract.py`, `tests/test_skeptic_wiring.py`,
-  `tests/test_robustness_calibrate_demo.py`, additions to `tests/test_prose_extract.py`
-- Commits / PRs: _fill in after merge_
+
+**Claim extraction and sanitization**
+- Prose claim extractor (`slopgate/agent_layer/prose_extract.py`): functions, files, lines, versions and CWE ids from
+  free text, each with a verbatim span and a load-bearing or supporting role. Used by B1, and as the fallback reader
+  of B3 and the agent. Exact on the load-bearing claims of all 164 D1 reports, in all three writing styles.
+- Report sanitization (`extract.sanitize`): Unicode normalisation, hidden and bidi character removal, and four
+  pattern families for injection and suppression (addressed to the model, verdict directives, fake tool output,
+  requests to skip checks). Flags all 48 D1/D4 injections and none of 180 clean reports, with no claim lost to
+  redaction (these sets informed the patterns, so they are not held-out numbers; `tests/test_sanitize.py` has
+  separate phrasings).
+
+**Baselines and the skeptic**
+- B1 single-pass rule baseline (`baselines/b1_rules.py`), and `b1_skeptic`: B1 followed by the skeptic pass, no model.
+- Skeptic pass (`slopgate/agent_layer/skeptic.py`): tries to break every HALLUCINATED verdict before it is accepted
+  (unfinished checks, git history, version drift, names used in code, re-adjudication on the extended ledger). It can
+  only downgrade, and every objection cites ledger rows. Wired into the agent: runs at the agent's resolved version,
+  one cached and capped model client per run, objections and model cost in the trace (`agent.py` call site only).
+- Real repositories: git history crashed on every lookup in curl (non-UTF-8 bytes in its history); fixed and tested
+  with a reproduction (`tests/test_real_repo_history.py`).
+
+**Sandbox (REPRODUCIBLE path)**
+- Reproduction-claim extractor (`slopgate/agent_layer/repro_extract.py`): steps, commands with risk flags, PoC code,
+  inputs, build flags and the expected crash, as data for the sandbox. Never executes anything.
+- Found and fixed the contract bug that made every true crash come back as CRASH_MISMATCH: on the pktbuf over-read,
+  CRASH_MISMATCH became REPRODUCED, while a wrong trace stays CRASH_MISMATCH and a benign input NOT_REPRODUCED. Checked
+  against the sandbox's own parser and with a real AddressSanitizer run (`tests/test_repro_sandbox_contract.py`).
+
+**Data**
+- Grew D2 from 18 to 42 real curl reports (`corpus/d2/d2_extension.json`): 24 reports from curl's public AI-slop list,
+  each claimed function and file checked with git at the last curl commit before the submission date (3 fabricated,
+  21 real code), exclusions recorded with reasons, six spot-checked against the original reports. `d2.py` builds
+  several spec files together; `labels_extension.json` is ready for the kappa tool.
+
+**Evaluation**
+- Robustness evaluation for D3 and D4 (`slopgate/evaluation/robustness.py`).
+- Confidence calibration and the auto-close trade-off curve and chart (`slopgate/evaluation/calibrate.py`,
+  `docs/figures/`).
+- CI safety gate (`slopgate/evaluation/gate.py` and a CI job): fails the build if `b1_skeptic` closes any real report
+  on D1, D3 or D4, or catches fewer than 90% of fakes.
+- Demo driver (`slopgate/demo.py`).
+
+**Measured** (one offline run on the final code, tree-sitter parser, 270 reports over D1-D4)
+- `b1_skeptic`: 269 of 270 correct, no real report closed, 116 of 117 fakes caught. B1 alone closes 6 real reports;
+  the skeptic recovers all six with cited evidence. On the 24 new curl reports, which nothing was tuned on, B1 closes
+  5 real reports and `b1_skeptic` none.
+
+**Report**: Section 1 (`docs/section1_introduction.md`).
+
+**Tests**: 100 tests in 12 files (`tests/test_prose_extract.py`, `test_sanitize.py`, `test_b1_skeptic.py`,
+`test_b1_skeptic_system.py`, `test_skeptic_wiring.py`, `test_real_repo_history.py`, `test_repro_extract.py`,
+`test_repro_sandbox_contract.py`, `test_robustness_calibrate_demo.py`, `test_auto_close_curve.py`, `test_gate.py`,
+`test_core.py`).
+
+**Commits / PRs**: 64e5ff8 (repository and Milestone 2 scaffold), 83a9a80 (prose extractor, B1, skeptic), PR #13
+(robustness, calibration, repro extractor, demo, extractor/sanitizer fixes, skeptic wiring), #15 (sandbox contract),
+#16 and #22 (Section 1), #19 (git history on real repos), #20 (auto-close curve), #21 (D2 to 42 reports,
+`b1_skeptic`), #23 (CI safety gate).
 
 ## Meet Patel: final milestone (Section 7)
 - D1 generator and fixture repositories: `slopgate/datasets/d1.py`, `slopgate/datasets/fixtures.py`,
