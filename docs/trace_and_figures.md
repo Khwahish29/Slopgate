@@ -20,4 +20,13 @@ make aggregate && make figures      # -> results/reproduction/figures/*.svg and 
 ```
 Input is `<results>/<dataset>/comparison/comparison.json` from `make aggregate`. A system missing from a dataset is drawn as `n/a`, not as zero.
 
-Tests: `tests/test_trace_view.py`, `tests/test_figures.py`.
+## `slopgate/evaluation/viewer.py`
+One self-contained HTML page for browsing a results folder in a browser: no server, no network, no model calls.
+
+```
+make viewer RESULTS=results/groq                  # -> results/groq/viewer.html
+python -m slopgate.evaluation.viewer --results results/reproduction --corpus corpus --out viewer.html
+```
+Per dataset it shows a table comparing the systems (accuracy, real reports dismissed, fakes missed, reports not completed, model and tool calls, seconds per report), the report queue for one system with filters (wrong, real reports dismissed, by verdict, search by id), and for one report: every system's verdict, the rationale with its evidence citations, the evidence ledger, the agent's steps and the report text. A partial run shows as e.g. `29/32` in red, and its accuracy is over the completed reports only. "Wrong" and "real report dismissed" use `trace_view`'s definitions. Report text is untrusted (D4 is prompt injection): it is embedded so it cannot close the data block and is only ever inserted as text. If `<results>/figures/index.html` exists the page links to it.
+
+Tests: `tests/test_trace_view.py`, `tests/test_figures.py`, `tests/test_viewer.py`.

@@ -2,7 +2,7 @@ PYTHON ?= python
 RESULTS ?= results/reproduction
 SYSTEMS ?= b0 b1
 
-.PHONY: help test datasets evaluate aggregate cost review figures sandbox-image reproduce clean-results
+.PHONY: help test datasets evaluate aggregate cost review figures viewer sandbox-image reproduce clean-results
 
 help:
 	@echo "SlopGate evaluation commands:"
@@ -13,6 +13,7 @@ help:
 	@echo "  make cost          Generate cost summaries"
 	@echo "  make review        Export D3/D4 review summaries"
 	@echo "  make figures       Draw SVG charts from the aggregated results"
+	@echo "  make viewer        Build an HTML page for browsing the results"
 	@echo "  make sandbox-image Build the reproduction sandbox Docker image"
 	@echo "  make reproduce     Run the complete offline workflow"
 	@echo "  make clean-results Remove reproduction outputs"
@@ -62,6 +63,9 @@ review:
 
 figures:
 	$(PYTHON) -m slopgate.evaluation.figures --results $(RESULTS) --out $(RESULTS)/figures
+
+viewer:
+	$(PYTHON) -m slopgate.evaluation.viewer --results $(RESULTS)
 
 sandbox-image:
 	$(PYTHON) -m sandbox.launcher --build
