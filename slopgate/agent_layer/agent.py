@@ -26,6 +26,7 @@ from .baselines.base import Skipped, System, register
 from .ledger import Ledger
 from .llm import LLMBackend, ModelError, OpenAICompatClient, parse_json
 from .tools import TOOLS, ToolError, run_tool, validate_call
+from . import sandbox
 from . import verifier
 
 GROUND, CONTRADICTION, INCONCLUSIVE, ERROR = "GROUND", "CONTRADICTION", "INCONCLUSIVE", "ERROR"
@@ -156,6 +157,7 @@ class AgentConfig:
     use_citation_check: bool = True
     use_git_history: bool = True
     trace_dir: str = DEFAULT_TRACE_DIR
+    use_sandbox: bool = False        # also enabled by SLOPGATE_SANDBOX=1; see sandbox.py
 
 
 # --------------------------------------------------------------------------- evidence classes
@@ -166,9 +168,14 @@ STATUS_CLASS = {
     "symbol_in_file": {"LOCATED": GROUND, "MISLOCATED": CONTRADICTION},
     "check_path": {"EXISTS": GROUND, "ABSENT": CONTRADICTION},
     "check_line_range": {"IN_RANGE": GROUND, "OUT_OF_RANGE": CONTRADICTION},
-    "resolve_tag": {"FOUND": GROUND, "NOT_FOUND": CONTRADICTION},
+    # NOT_FOUND is not a contradiction: a mistyped or unpublished version string is not evidence that the
+    # report invents code. It makes the ref context "unresolvable" instead (see ref_ctx / classify).
+    "resolve_tag": {"FOUND": GROUND, "NOT_FOUND": INCONCLUSIVE},
     "check_reachability": {"REACHABLE": GROUND},
     "git_history": {},                      # informational: history means removed/renamed, never support
+    # sandbox PoC run (agent-sandbox rows only; never a planner tool). A PoC that does not fire is not a
+    # contradiction; a sandbox failure carries an "error" key and is ERROR.
+    "run_poc": {"REPRODUCED": GROUND, "NOT_REPRODUCED": INCONCLUSIVE},
 }
 TOOL_CLAIM_TYPE = {"find_symbol": "symbol", "symbol_in_file": "symbol", "git_history": "symbol",
                    "check_reachability": "symbol", "check_path": "path",
@@ -185,15 +192,22 @@ def classify(tool, result, args=None, pairs=(), authoritative=True):
     """Evidence class of one tool result. A tool failure or timeout is ERROR, an undecided check
     INCONCLUSIVE; neither is ever a contradiction.
 
+    Wrong-ref evidence cannot accuse: a CONTRADICTION from any REF_AWARE tool (find_symbol,
+    symbol_in_file, check_path, check_line_range, check_reachability) counts only when the check ran
+    in an authoritative ref context (no version claimed, the claimed tag resolved, or no git history to
+    resolve against). While a claimed tag is pending or unresolvable it is INCONCLUSIVE.
+
     symbol_in_file MISLOCATED is a CONTRADICTION only for an association pair (a load-bearing symbol
     and the path the report pairs it with) AND only when the check ran at the claimed ref. Against any
     other path it is a detail, and at an unresolved ref it says nothing: both are INCONCLUSIVE."""
     if not isinstance(result, dict) or "error" in result:
         return ERROR
     cls = STATUS_CLASS.get(tool, {}).get(result.get("status"), INCONCLUSIVE)
+    if cls == CONTRADICTION and tool in REF_AWARE and not authoritative:
+        return INCONCLUSIVE
     if tool == "symbol_in_file" and cls == CONTRADICTION:
         a = args or {}
-        if (a.get("name"), a.get("path")) not in pairs or not authoritative:
+        if (a.get("name"), a.get("path")) not in pairs:
             return INCONCLUSIVE
     return cls
 
@@ -277,12 +291,25 @@ def claim_states(claims, ledger, meta, na):
             states[c["id"]] = "contradicted"
         elif GROUND in classes:
             states[c["id"]] = "grounded"
+        elif c["type"] == "tag" and any(m["tool"] == "resolve_tag" for m in rows):
+            # resolve_tag is the only tool for a tag claim and an identical call is rejected, so one
+            # attempt that did not resolve (NOT_FOUND / UNKNOWN / ERROR) is final.
+            states[c["id"]] = "stuck"
         elif sum(1 for m in rows if m["cls"] in (INCONCLUSIVE, ERROR)
                  and m["tool"] != "git_history") >= STUCK_ATTEMPT_LIMIT:
             states[c["id"]] = "stuck"
         else:
             states[c["id"]] = "open"
     return states
+
+
+def tag_versions(claims, na):
+    """[(version string, [claim ids])] for every claimed tag no tool has ruled n/a, in claim order."""
+    out = {}
+    for c in claims:
+        if c["type"] == "tag" and c["id"] not in na:
+            out.setdefault(str(c["value"]), []).append(c["id"])
+    return list(out.items())
 
 
 def lb_contradiction(claims, states):
@@ -345,7 +372,8 @@ def _brief(result):
     if not isinstance(result, dict):
         return str(result)[:200]
     out = {}
-    for k in ("location", "error", "note", "reason", "nearest", "tag", "file_lines", "claimed", "ref_used"):
+    for k in ("location", "error", "note", "reason", "nearest", "tag", "file_lines", "claimed", "ref_used",
+              "exit_code"):
         if result.get(k) not in (None, "", []):
             out[k] = result[k]
     if result.get("commits"):
@@ -405,8 +433,17 @@ def verdict_messages(claims, ledger, meta, na):
         "Evidence ledger (the only facts you may cite):",
         json.dumps(_ledger_view(ledger, meta), indent=1),
         "Reply with exactly one JSON object."])
-    return [{"role": "system", "content": _prompt("agent_verdict.txt")},
+    system = _prompt("agent_verdict.txt")
+    if reproduced_ids(ledger, meta):           # only with sandbox execution evidence; otherwise unchanged
+        system += "\n" + _prompt("agent_verdict_repro.txt")
+    return [{"role": "system", "content": system},
             {"role": "user", "content": user}]
+
+
+def reproduced_ids(ledger, meta):
+    """Ledger IDs of sandbox runs that reproduced the report's PoC (the only basis for REPRODUCIBLE)."""
+    return {r["id"] for r in ledger.rows if r["tool"] == "run_poc" and r["status"] == sandbox.REPRODUCED
+            and meta.get(r["id"], {}).get("cls") == GROUND}
 
 
 # --------------------------------------------------------------------------- parsing
@@ -524,6 +561,15 @@ def finalize(proposed, rationale, ledger, claims, meta, injection, config, repor
     if det_v == "HALLUCINATED" and not lb_contradiction(claims, states):
         det_v = "UNVERIFIED"                       # belt and braces: no load-bearing contradiction, no HALLUCINATED
         events.append("deterministic HALLUCINATED without a load-bearing contradiction: UNVERIFIED")
+    ctx = ref_ctx(claims, ledger, claim_na(claims), ref)
+    version_ok = ctx in AUTHORITATIVE_CTX
+    if not version_ok:
+        # Missing code at the working tree says nothing about a version we could not check out.
+        events.append("claimed version unresolvable: missing-code evidence not authoritative"
+                      if ctx == "unresolvable" else
+                      "claimed version not resolved (%s): missing-code evidence not authoritative" % ctx)
+        if det_v == "HALLUCINATED":
+            det_v = "UNVERIFIED"
 
     verdict, text = None, rationale
     hook = None
@@ -549,10 +595,13 @@ def finalize(proposed, rationale, ledger, claims, meta, injection, config, repor
         if verdict == "HALLUCINATED" and det_v != "HALLUCINATED":
             events.append("hook said HALLUCINATED, deterministic verdict disagrees: UNVERIFIED")
             verdict = "UNVERIFIED"
+    poc_ids = reproduced_ids(ledger, meta)
     if proposed is not None and verdict is None:
         ids = {r["id"] for r in ledger.rows}
         verdict = proposed
-        if proposed != det_v:
+        if proposed == "REPRODUCIBLE" and poc_ids and det_v != "HALLUCINATED":
+            pass                                   # execution evidence exists; the citation gate below decides
+        elif proposed != det_v:
             events.append("proposed %s but deterministic verdict is %s: UNVERIFIED" % (proposed, det_v))
             verdict = "UNVERIFIED"
         if config.use_citation_check:
@@ -571,6 +620,17 @@ def finalize(proposed, rationale, ledger, claims, meta, injection, config, repor
                 text = summary_rationale(ledger, meta, verdict)
             else:
                 text = " ".join(kept)
+    if verdict == "REPRODUCIBLE":
+        # Only execution evidence can confirm a report: a REPRODUCED run_poc row the final rationale cites.
+        anchors = sorted(set(cited_ids(text)) & poc_ids)
+        if not anchors:
+            events.append("REPRODUCIBLE without a cited REPRODUCED run_poc row: UNVERIFIED")
+            verdict = "UNVERIFIED"
+        elif det_v == "HALLUCINATED" or lb_contradiction(claims, states):
+            events.append("REPRODUCIBLE but a load-bearing claim is contradicted: UNVERIFIED")
+            verdict = "UNVERIFIED"
+        else:
+            events.append("REPRODUCIBLE anchored on %s" % ", ".join(anchors))
     if verdict == "HALLUCINATED" and config.use_skeptic:
         hook2, found = _call_hook("skeptic", "skeptic")
         if not found:
@@ -602,6 +662,9 @@ def finalize(proposed, rationale, ledger, claims, meta, injection, config, repor
             except Exception as e:  # noqa: BLE001 - fail safe: a broken skeptic cannot confirm HALLUCINATED
                 events.append("skeptic failed (%s): UNVERIFIED" % type(e).__name__)
                 verdict = "UNVERIFIED"
+    if verdict == "HALLUCINATED" and not version_ok:
+        events.append("HALLUCINATED at an unresolved claimed version: UNVERIFIED")
+        verdict = "UNVERIFIED"
     conf = det["confidence"] if verdict == det_v else 0.5
     return {"verdict": verdict, "rationale": text, "events": events, "confidence": conf,
             "skeptic_rows": skeptic_rows}
@@ -705,6 +768,28 @@ class Agent(System):
         stop, skip_proposal, forced_pairs = None, False, False
         if not any(c["role"] == "load-bearing" and c["id"] not in na for c in claims):
             stop = "no_load_bearing_claim"
+        if stop is None:
+            # Version safety, enforced in code: every claimed tag is resolved before the planner picks
+            # anything, so no ref-aware check ever runs while a tag is still pending.
+            for version, cids in tag_versions(claims, na):
+                if budget.tool_calls >= MAX_TOOL_CALLS:
+                    break
+                args = {"version": version}
+                ctx = ref_ctx(claims, L, na, ref)
+                result = run_tool(ws, "resolve_tag", args)
+                row = L.add("resolve_tag", args, result, by="agent-guard")
+                cls = classify("resolve_tag", result, args, pairs, ctx in AUTHORITATIVE_CTX)
+                meta[row["id"]] = {"claims": cids, "cls": cls, "tool": "resolve_tag",
+                                   "auth": ctx in AUTHORITATIVE_CTX}
+                budget.tool_calls += 1
+                seen.add(json.dumps(["resolve_tag", args, None], sort_keys=True))   # same sig as parse_decision
+                if cls == GROUND and ref is None and result.get("tag"):
+                    ref = result["tag"]
+                trace.append({"step": "plan", "n": len(L.rows), "decision": "guard", "reason": "resolve_tag_first",
+                              "tool": "resolve_tag", "args": args, "claim_id": cids[0], "claims": cids,
+                              "ledger_id": row["id"],
+                              "observation": {"status": row["status"], "evidence": cls, "detail": _brief(result)},
+                              "budget": budget.snapshot(), "events": []})
         while stop is None:
             stop = should_stop(claims, L, meta, na, budget, ref)
             if stop:
@@ -774,9 +859,13 @@ class Agent(System):
                         budget=budget.snapshot())
             trace.append(step)
 
+        if sandbox.enabled(cfg) and not skip_proposal and stop != "no_load_bearing_claim":
+            self._sandbox_step(clean, claims, L, meta, na, budget, ws, ref, trace)
+
         proposed = rationale = None
         verdict_events, verdict_raw = [], []
-        if not skip_proposal and any(c["role"] == "load-bearing" for c in claims) and budget.can_propose():
+        if (not skip_proposal and stop != "no_load_bearing_claim"
+                and any(c["role"] == "load-bearing" for c in claims) and budget.can_propose()):
             proposed, rationale, verdict_events, verdict_raw = self._propose(verdict_messages(claims, L, meta, na), ref)
         fin = finalize(proposed, rationale, L, claims, meta, injection, cfg, clean, ws, ref)
         states = claim_states(claims, L, meta, na)
@@ -808,6 +897,33 @@ class Agent(System):
                 "cost_usd": round(budget.cost_usd, 6), "trace_file": trace_file,
                 "throttled_calls": tc.throttled_calls, "throttle_wait_s": round(tc.throttle_wait_s, 3),
                 "pacing_wait_s": round(tc.pacing_wait_s, 3), "rate_limited": tc.exhausted}
+
+    def _sandbox_step(self, clean, claims, L, meta, na, budget, ws, ref, trace):
+        """At most one PoC run per report, after the investigation. Called only with the sandbox enabled.
+        SKIPPED adds no ledger row and costs no tool call; anything else is one agent-sandbox row."""
+        step = {"step": "sandbox"}
+        if lb_contradiction(claims, claim_states(claims, L, meta, na)):
+            step["skipped"] = "load-bearing contradiction"
+        elif budget.tool_calls >= MAX_TOOL_CALLS:
+            step["skipped"] = "no tool budget left"
+        else:
+            repro = sandbox.find_repro_claim(clean, claims)
+            if repro is None:
+                step["skipped"] = "no runnable repro claim (or extractor not installed)"
+            else:
+                res = sandbox.run_poc(ws, dict(repro, ref=ref))
+                step.update(status=res.status, raw_status=res.raw_status, note=res.note)
+                if res.status != sandbox.SKIPPED:
+                    args = {"command": res.command[:MAX_VALUE_CHARS]}
+                    if ref:
+                        args["ref"] = ref
+                    row = L.add("run_poc", args, res.to_result(), by="agent-sandbox")
+                    cls = classify("run_poc", row["result"])
+                    meta[row["id"]] = {"claims": [], "cls": cls, "tool": "run_poc", "auth": True}
+                    budget.tool_calls += 1
+                    step.update(ledger_id=row["id"], evidence=cls)
+        step["budget"] = budget.snapshot()
+        trace.append(step)
 
     def _write_trace(self, report_path, trace, claims):
         d = self.config.trace_dir

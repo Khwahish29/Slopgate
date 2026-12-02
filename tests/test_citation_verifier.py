@@ -151,7 +151,7 @@ class Verdicts(unittest.TestCase):
         claims = [c("C1", "symbol", "chunk_decode", "load-bearing"), c("C2", "path", "lib/b.c", "supporting"),
                   c("C3", "tag", "v9.9", "supporting", "Version: v9.9")]
         meta = cv.rebuild_meta(L, claims)
-        self.assertEqual([meta["E1"]["cls"], meta["E2"]["cls"]], ["CONTRADICTION", "INCONCLUSIVE"])
+        self.assertEqual([meta["E1"]["cls"], meta["E2"]["cls"]], ["INCONCLUSIVE", "INCONCLUSIVE"])   # resolve_tag NOT_FOUND is no longer a contradiction
         v, _, _ = cv.verify("HALLUCINATED", "chunk_decode is not in lib/b.c [E2].", L, claims, [])
         self.assertEqual(v, "UNVERIFIED")
 
@@ -201,10 +201,8 @@ class AgainstTheAgent(unittest.TestCase):
         path = T.claim("path", "lib/b.c", "supporting", A.WRONG)
         tag = T.claim("tag", "v1.0", "supporting", "Version: v1.0")
         r = self.check([T.claims_reply(sym, path, tag),
-                        T.call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),
-                        T.call("resolve_tag", "C3", version="v1.0"),
-                        T.call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),
-                        T.verdict("HALLUCINATED", "chunk_decode is not in lib/b.c [E3].")],
+                        T.call("symbol_in_file", "C1", name="chunk_decode", path="lib/b.c"),   # E2: resolve_tag is E1 (agent-guard)
+                        T.verdict("HALLUCINATED", "chunk_decode is not in lib/b.c [E2].")],
                        text=A.WRONG_REPORT + "Version: v1.0\n", repo=T.repo_with(extra=["b.c"]))
         self.assertEqual(r["verdict"], "HALLUCINATED")
         stray = T.claim("path", "lib/b.c", "supporting", "See also lib/b.c for the build.")
