@@ -159,6 +159,8 @@ class Launcher(unittest.TestCase):
         for needle in ("--network none", "--read-only", "--cap-drop ALL", "no-new-privileges", "--pids-limit", "--memory",
                        "--user 10001:10001", "/tmp/r:/repo:ro", "--rm"):
             self.assertIn(needle, flags)
+        # the scratch tmpfs must belong to the sandbox user, or the runner cannot create its job directory
+        self.assertIn("uid=10001,gid=10001", flags)
         self.assertEqual(a[-1], launcher.IMAGE)
 
     def test_unavailable_docker_is_not_a_verdict(self):
